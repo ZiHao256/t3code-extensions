@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { readAsar, findOne, writeAsar, checkModuleSyntax, sha256 } = require("./lib/asar.cjs");
-const { T3_VERSION, PROFILE_NAME, chatPatch, appearancePatch, routePatch, navPatch, navIconPatch, i18nPatch, userDataPatch } = require("./lib/patch.cjs");
+const { T3_VERSION, PROFILE_NAME, chatPatch, appearancePatch, routePatch, updateServersPatch, updateLinkPatch, navPatch, navIconPatch, i18nPatch, userDataPatch } = require("./lib/patch.cjs");
 const { preloadPatch, mainServerPatch, serverPatch, managedPatch } = require("./lib/patch-server.cjs");
 const { t3xNewerVersion } = require("./host/pure.js");
 
@@ -25,7 +25,7 @@ const PROFILE_DIR = path.join(os.homedir(), "Library", "Application Support", PR
 const ISOLATED_PORT = "3775";
 const CACHE_DIR = path.join(os.homedir(), "Library", "Caches", "t3code-extensions"); // 自动更新的下载和结果，见 host/update-main.cjs
 
-const PATCHES = [chatPatch, appearancePatch, routePatch, navPatch, navIconPatch, i18nPatch, preloadPatch, mainServerPatch, serverPatch, managedPatch];
+const PATCHES = [chatPatch, appearancePatch, routePatch, updateServersPatch, updateLinkPatch, navPatch, navIconPatch, i18nPatch, preloadPatch, mainServerPatch, serverPatch, managedPatch];
 const patchesFor = (isolated) => (isolated ? [...PATCHES, userDataPatch] : PATCHES);
 
 function plist(app, key, format = "raw") {
@@ -209,6 +209,27 @@ function replaceOfficial(app, official) {
   return null;
 }
 
+/**
+ * 解开下载目录里的官方安装包，核对是官方签名的 T3_VERSION，返回解出来的 app。
+ * 包不对时连缓存里的那份（主进程留的同一个文件，见 host/update-main.cjs）一起删掉，下次更新重新下载，不会一直装不上。
+ */
+function unpackOfficial(zip, out, cacheDir) {
+  try {
+    console.log("解开官方安装包…");
+    execFileSync("ditto", ["-x", "-k", zip, out], { stdio: "pipe" }); // 出错时 ditto 的输出跟着异常进 update.log
+    const apps = fs.readdirSync(out).filter((name) => name.endsWith(".app"));
+    assert.equal(apps.length, 1, "官方安装包里应该正好有一个 app");
+    const app = path.join(out, apps[0]);
+    assert(plist(app, "CFBundleIdentifier") === T3_BUNDLE_ID && plist(app, "CFBundleShortVersionString") === T3_VERSION, `官方安装包不是 T3 Code ${T3_VERSION}`);
+    verifyOfficial(app);
+    return app;
+  } catch (error) {
+    // 文件名和 host/update-main.cjs 的 officialFile 一致
+    fs.rmSync(path.join(cacheDir, `T3-Code-${T3_VERSION}-${process.arch === "arm64" ? "arm64" : "x64"}.zip`), { force: true });
+    throw error;
+  }
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 重新打开 app：去掉更新器自己用的 Electron 变量，免得传给 app。 */
@@ -242,14 +263,7 @@ async function update(work, { official = DEFAULT_SOURCE, open = reopen, exitTime
     let source = official;
     const zip = path.join(work, "official.zip");
     if (fs.existsSync(zip)) {
-      const out = path.join(work, "official");
-      console.log("解开官方安装包…");
-      execFileSync("ditto", ["-x", "-k", zip, out]);
-      const apps = fs.readdirSync(out).filter((name) => name.endsWith(".app"));
-      assert.equal(apps.length, 1, "官方安装包里应该正好有一个 app");
-      source = path.join(out, apps[0]);
-      assert(plist(source, "CFBundleIdentifier") === T3_BUNDLE_ID && plist(source, "CFBundleShortVersionString") === T3_VERSION, `官方安装包不是 T3 Code ${T3_VERSION}`);
-      verifyOfficial(source);
+      source = unpackOfficial(zip, path.join(work, "official"), CACHE_DIR);
       result.warning = replaceOfficial(source, official) ?? undefined;
       if (!result.warning) source = official;
     }
@@ -326,4 +340,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { patchArchive, patchesFor, replaceOfficial, update, uuidOffsets, setExecutableUuid };
+module.exports = { patchArchive, patchesFor, replaceOfficial, unpackOfficial, update, uuidOffsets, setExecutableUuid };

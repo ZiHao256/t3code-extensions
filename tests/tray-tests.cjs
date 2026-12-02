@@ -251,20 +251,35 @@ module.exports = (test) => {
     }
   });
 
-  test("主进程补丁：拼起来能编译，preload 调的每个通道主进程都登记了", () => {
+  test("主进程补丁：拼起来能编译，preload 调的每个通道主进程都登记了，T3 的更新通道由宿主接管", async () => {
     const { mainServerPatch, preloadPatch } = require("../lib/patch-server.cjs");
     const code = mainServerPatch.apply("/* T3 main.cjs */");
     new vm.Script(code); // 三个文件拼在同一个作用域：重名的顶层 const 在这里就报错
     const handled = [];
+    const handlers = new Map();
     const intercepted = [];
-    const electron = { app: { isPackaged: true, on: (ev, fn) => intercepted.push(ev) }, ipcMain: { handle: (ch) => handled.push(ch) } };
+    const electron = {
+      app: { isPackaged: true, on: (ev) => intercepted.push(ev), whenReady: () => new Promise(() => {}) },
+      ipcMain: { handle: (ch, fn) => (handled.push(ch), handlers.set(ch, fn)), removeHandler: (ch) => handlers.delete(ch) },
+    };
     const fakeProcess = { ...process, versions: { ...process.versions, electron: "44" }, type: "browser", env: {} };
     new Function("require", "process", code)((m) => (m === "electron" ? electron : require(m)), fakeProcess);
     const invoked = [...preloadPatch.apply("").matchAll(/ipcRenderer\.invoke\("([^"]+)"/g)].map((x) => x[1]);
     assert(invoked.includes("t3x:tray:set") && invoked.includes("t3x:agent:replies"));
     assert.deepEqual(invoked.filter((ch) => !handled.includes(ch)), []);
     assert.equal(new Set(handled).size, handled.length, "同一个通道登记了两次");
-    assert.deepEqual(intercepted, ["web-contents-created"], "要在窗口创建时包上 window.open 规则");
+    assert.deepEqual(intercepted, ["web-contents-created", "web-contents-created"], "要在窗口创建时接管 T3 推的更新状态、包上 window.open 规则");
+    // T3 自己注册更新通道时（之后才注册）换成宿主的，但 T3 的处理先跑：沿用它的主窗口校验和参数校验；别的通道照旧
+    const t3Calls = [];
+    electron.ipcMain.handle("desktop:update-get-state", (event, raw) => (t3Calls.push([event, raw]), { status: "disabled" }));
+    const state = await handlers.get("desktop:update-get-state")("ev", undefined);
+    assert.deepEqual(t3Calls, [["ev", undefined]], "T3 自己的处理先跑");
+    assert.deepEqual([state.enabled, state.status, state.currentVersion], [true, "idle", require("../package.json").version], "返回的是宿主的状态");
+    electron.ipcMain.handle("desktop:update-get-state", () => Promise.reject(new Error("Rejected desktop:update-get-state from a sender that is not the app window.")));
+    await assert.rejects(handlers.get("desktop:update-get-state")("ev"), /not the app window/, "T3 不认的发送方到不了宿主");
+    const t3Other = () => "t3";
+    electron.ipcMain.handle("desktop:other", t3Other);
+    assert.equal(handlers.get("desktop:other"), t3Other);
   });
 
   test("host.tray：权限、桌面版以外报错、图标只能是包里的 PNG、扩展 id 宿主填、停用时去掉", async () => {

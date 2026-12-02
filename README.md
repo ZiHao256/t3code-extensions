@@ -61,7 +61,7 @@ node install.cjs install             # 和官方版共用 ~/.t3，两者不能�
 node install.cjs install --isolated  # 或者：独立数据，可以和官方版同时开
 ```
 
-装好的应用在 `~/Applications/T3 Code Extensions.app`。之后在 设置 → 扩展 顶部就能更新宿主。想让 coding agent 代装，或者想了解安装过程、卸载、从旧版切换，见[安装与更新](docs/install.md)。
+装好的应用在 `~/Applications/T3 Code Extensions.app`。之后用 T3 侧栏的更新按钮更新宿主。想让 coding agent 代装，或者想了解安装过程、卸载、从旧版切换，见[安装与更新](docs/install.md)。
 
 第一次在应用里访问局域网（比如终端或 agent 去 SSH 另一台电脑）时，macOS 会询问是否允许"查找本地网络上的设备"，请点允许。点了不允许的话，到 系统设置 → 隐私与安全性 → 本地网络 里打开 T3 Code Extensions。
 

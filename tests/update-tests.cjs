@@ -1,5 +1,5 @@
 "use strict";
-// 宿主自己的更新：版本比较、主进程下载和准备（update-main.cjs）、更新器替换官方版（install.cjs）。
+// 宿主自己的更新：版本比较、主进程查新版、下载和准备（update-main.cjs，借用 T3 的更新状态）、窗口里的状态行和提示（self-update.js）、更新器替换官方版（install.cjs）。
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { EventEmitter } = require("node:events");
@@ -23,13 +23,14 @@ function sourceTarball(dir, pkg) {
   return fs.readFileSync(out);
 }
 
-/** 按地址返回内容的 fetch；记下请求过的地址。 */
+/** 按地址返回内容的 fetch（函数现做 Response）；记下请求过的地址。 */
 function fakeFetch(routes, seen = []) {
   const fetch = async (url) => {
     seen.push(url);
     const body = routes[url];
     if (body === undefined) return new Response("no", { status: 404 });
     if (body instanceof Error) throw body;
+    if (typeof body === "function") return body();
     return new Response(body.bytes ?? body, { headers: { "content-length": String(body.length ?? body.bytes.length) } });
   };
   return Object.assign(fetch, { seen });
@@ -85,10 +86,19 @@ module.exports = (test) => {
       assert(fs.existsSync(fresh) && fs.existsSync(path.join(root, "update-result.json")), "可能还在用的下载目录和结果文件不动");
       assert(fs.existsSync(path.join(rescue, "T3 Code Extensions.app")), "放着旧版 app 的下载目录多久都不清");
 
+      const older = path.join(root, "T3-Code-0.1.11-arm64.zip");
+      fs.writeFileSync(older, "old");
       const other = await updateMain.prepare(REL, { fetch, home, arch: "arm64", official: "0.1.11", progress: (p) => steps.push(p.step) });
       assert.deepEqual(fetch.seen.slice(1), [SOURCE, OFFICIAL]);
       assert.equal(fs.readFileSync(path.join(other.work, "official.zip"), "utf8"), "zip");
       assert(steps.includes("source") && steps.includes("official"));
+      // 下完整的官方包留在缓存里（只留最新的一个版本），下次直接用，不管「应用程序」里那份换没换成
+      assert.equal(fs.readFileSync(path.join(root, "T3-Code-0.1.12-arm64.zip"), "utf8"), "zip");
+      assert(!fs.existsSync(older), "旧版本的官方包删掉了");
+      fs.rmSync(other.work, { recursive: true }); // 更新器装完删下载目录：缓存那份还在
+      const again = await updateMain.prepare(REL, { fetch, home, arch: "arm64", official: "0.1.11", progress: (p) => steps.push(p.step) });
+      assert.deepEqual(fetch.seen.slice(3), [SOURCE], "缓存里有就不再下官方包");
+      assert.equal(fs.readFileSync(path.join(again.work, "official.zip"), "utf8"), "zip");
       const x64 = fakeFetch({ [SOURCE]: tgz });
       await assert.rejects(updateMain.prepare(REL, { fetch: x64, home, arch: "x64", official: null, progress() {} }), /HTTP 404/);
       assert.equal(x64.seen[1], OFFICIAL.replace("arm64", "x64"), "Intel Mac 下 x64 包；没装官方版也要下");
@@ -106,23 +116,38 @@ module.exports = (test) => {
     }
   });
 
-  test("自动更新：更新器报到了才退出 app，起不来或出错时停在 app 里", async () => {
+  // T3 的 DesktopUpdateState 要有的字段（0.1.13 的 DesktopUpdateStateSchema）
+  const T3_STATE_KEYS = ["enabled", "status", "channel", "currentVersion", "hostArch", "appArch", "runningUnderArm64Translation", "availableVersion", "downloadedVersion", "releaseNotes", "omittedReleaseCount", "downloadPercent", "checkedAt", "message", "errorContext", "canRetry"];
+  const API = "https://api.github.com/repositories/1471226568";
+  const RUNTIME = { hostArch: "arm64", appArch: "arm64", runningUnderArm64Translation: false };
+
+  test("自动更新：借用 T3 的更新状态，查新版、下载时推进度、确认安装时更新器报到了才退出 app", async () => {
     const dir = tmp("t3x-update-");
     try {
       const home = path.join(dir, "home");
       const tgz = sourceTarball(dir, { version: "0.5.0", t3Version: "0.1.12" });
+      const OFFICIAL = "https://github.com/pingdotgg/t3code/releases/download/v0.1.12/T3-Code-0.1.12-arm64.zip";
+      const routes = {
+        [`${API}/releases/latest`]: JSON.stringify({ tag_name: "v0.4.0" }),
+        [`${API}/commits/v0.5.0`]: SHA,
+        [`${API}/contents/package.json?ref=${SHA}`]: JSON.stringify({ version: "0.5.0", t3Version: "0.1.12" }),
+        [SOURCE]: tgz,
+        [OFFICIAL]: Buffer.alloc(4096, 1),
+      };
+      const fetch = fakeFetch(routes);
       const spawned = [];
       let quits = 0;
       let mode = "ready";
       const deps = {
-        fetch: fakeFetch({ [SOURCE]: tgz }),
+        fetch,
         home,
         arch: "arm64",
-        official: "0.1.12",
+        official: "0.1.11",
         execPath: "/fake/electron",
         readyTimeout: 2000,
         spawn: (cmd, args, opts) => {
           spawned.push({ cmd, args, opts });
+          assert(!fs.existsSync(path.join(args[2], "ready")), "重试时清掉了上一次的报到");
           const child = Object.assign(new EventEmitter(), { unref() {}, kill() {} });
           process.nextTick(() => {
             child.emit("spawn");
@@ -133,23 +158,54 @@ module.exports = (test) => {
         },
         quit: () => (quits += 1),
       };
-      const settle = async () => {
-        for (let i = 0; i < 400 && updateMain.status().phase === "downloading"; i++) await new Promise((r) => setTimeout(r, 5));
-        return updateMain.status();
-      };
+      const emitted = [];
+      const u = updateMain.createUpdater({ version: "0.4.0", runtime: RUNTIME, deps: () => deps, emit: (s) => emitted.push(s) });
+      for (const k of T3_STATE_KEYS) assert(Object.hasOwn(u.state(), k), `T3 的更新状态要有 ${k}`);
+      assert.deepEqual({ ...u.state(), t3x: undefined }, { ...RUNTIME, enabled: true, status: "idle", channel: "latest", currentVersion: "0.4.0", availableVersion: null, downloadedVersion: null, releaseNotes: [], omittedReleaseCount: 0, downloadPercent: null, checkedAt: null, message: null, errorContext: null, canRetry: false, t3x: undefined });
+      assert.deepEqual(await u.download(), { accepted: false, completed: false, state: u.state() }, "没查到新版不能下");
 
-      assert.throws(() => updateMain.start({ tag: "bad" }, deps) && updateMain.start(REL, deps), /已经在更新/); // 第一次还没出错时第二次被拒
-      assert.deepEqual(await settle(), { phase: "error", error: "版本号无效：bad" }, "错误不带 t3x: 前缀");
+      let r = await u.check();
+      assert.equal(r.checked, true);
+      assert.equal(r.state.status, "up-to-date");
+      assert.deepEqual(fetch.seen, [`${API}/releases/latest`], "按仓库 ID 查；不比现在新就不往下读");
 
+      routes[`${API}/releases/latest`] = JSON.stringify({ tag_name: "v0.5.0" });
+      r = await u.check();
+      assert.equal(r.state.status, "available");
+      assert.equal(r.state.availableVersion, "0.5.0");
+      assert.deepEqual(r.state.releaseNotes, [], "不给更新说明：T3 会给每条说明配上 T3 官方仓库的链接");
+      assert.equal(r.state.t3x.official, "0.1.12", "「应用程序」里不是 0.1.12：要下官方包");
+      assert.deepEqual(fetch.seen.slice(1), [`${API}/releases/latest`, `${API}/commits/v0.5.0`, `${API}/contents/package.json?ref=${SHA}`]);
+
+      const downloading = u.download();
+      assert.equal(u.state().status, "downloading");
+      assert.equal((await u.download()).accepted, false, "下载中再点不另开一次");
+      const done = await downloading;
+      assert.deepEqual([done.accepted, done.completed, done.state.status, done.state.message], [true, true, "downloaded", null], "和 T3 一样下完才返回：多机一起更新时 T3 等本机下好再安装");
+      assert.equal(u.state().downloadedVersion, "0.5.0");
+      const percents = emitted.filter((s) => s.status === "downloading").map((s) => s.downloadPercent);
+      assert.deepEqual(percents, [...percents].sort((a, b) => a - b), "进度只增不减");
+      assert(percents.includes(2) && percents.at(-1) > 2, "源码包占前 2%，后面是官方包");
+      assert.equal(new Set(percents).size, percents.length, "百分比变了才推");
+      assert.equal(emitted.at(-1), u.state(), "每次变化都推给窗口");
+      assert.deepEqual(await u.check(), { checked: true, state: u.state() }, "下好了不再查，也不算失败");
+
+      // 缓存里有官方包了：下次查到同一个 T3 版本时不用再下
+      const u2 = updateMain.createUpdater({ version: "0.4.0", runtime: RUNTIME, deps: () => deps, emit() {} });
+      assert.equal((await u2.check()).state.t3x.official, null);
+
+      assert.equal((await u.install("0.6.0")).accepted, false, "只装确认时看到的那一版");
       for (mode of ["die", "flake"]) {
-        updateMain.start(REL, deps);
-        assert.match((await settle()).error, /更新器没有起来（1）/, mode);
+        r = await u.install(undefined);
+        assert.deepEqual([r.accepted, r.completed], [true, false]);
+        assert.match(r.state.message, /更新器没有起来（1）/, `${mode}：原因交给 T3 的“没装成”提示`);
+        assert.equal(u.state().errorContext, "install", "T3 的按钮显示“安装失败，点一下重试”");
+        assert.equal(u.state().message, null);
         assert.equal(quits, 0, `更新器起不来时 app 不退出（${mode}）`);
       }
-
       mode = "ready";
-      updateMain.start(REL, deps);
-      assert.equal((await settle()).phase, "restarting");
+      r = await u.install("0.5.0");
+      assert.deepEqual([r.accepted, r.completed, r.state.message], [true, false, null]);
       assert.equal(quits, 1);
       const { cmd, args, opts } = spawned.at(-1);
       assert.equal(cmd, "/fake/electron");
@@ -158,7 +214,48 @@ module.exports = (test) => {
       assert.equal(opts.env.ELECTRON_NO_ASAR, "1", "更新器要把 app.asar 当普通文件读写");
       assert.equal(opts.detached, true);
       assert(fs.existsSync(path.join(updateMain.cacheDir(home), "update.log")));
-      assert.throws(() => updateMain.start(REL, deps), /已经在更新/, "退出前不再开第二次");
+
+      // 通道照记（T3 自己已经存好，设置页接着切远程机器），宿主查新版不看它
+      assert.equal(u.setChannel({ channel: "nightly" }).channel, "nightly");
+      assert.equal(u.setChannel({ channel: "bogus" }).channel, "nightly");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("自动更新：查不到时状态不变、原因交给 T3；下载失败时可以重试", async () => {
+    const dir = tmp("t3x-update-");
+    try {
+      const home = path.join(dir, "home");
+      const tgz = sourceTarball(dir, { version: "0.5.0", t3Version: "0.1.12" });
+      const limited = () => new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "0" } });
+      const routes = { [`${API}/releases/latest`]: limited };
+      const deps = { fetch: fakeFetch(routes), home, arch: "arm64", official: "0.1.11" };
+      const u = updateMain.createUpdater({ version: "0.4.0", runtime: RUNTIME, deps: () => deps, emit() {} });
+      let r = await u.check();
+      assert.equal(r.checked, false);
+      assert.match(r.state.message, /^GitHub 的访问次数用完了/, "不带 t3x: 前缀");
+      assert.deepEqual([u.state().status, u.state().message], ["idle", null], "状态回到查之前");
+      routes[`${API}/releases/latest`] = new TypeError("fetch failed");
+      assert.match((await u.check()).state.message, /连不上 GitHub/);
+      Object.assign(routes, {
+        [`${API}/releases/latest`]: JSON.stringify({ tag_name: "v0.5.0" }),
+        [`${API}/commits/v0.5.0`]: SHA,
+        [`${API}/contents/package.json?ref=${SHA}`]: JSON.stringify({ version: "0.5.0" }),
+      });
+      assert.match((await u.check()).state.message, /不是能自动更新/, "没写 t3Version 的版本不提示");
+      routes[`${API}/contents/package.json?ref=${SHA}`] = JSON.stringify({ version: "0.5.0", t3Version: "0.1.12" });
+      assert.equal((await u.check()).state.status, "available");
+
+      routes[SOURCE] = tgz; // 官方包 404
+      r = await u.download();
+      assert.deepEqual([r.accepted, r.completed], [true, false]);
+      assert.match(r.state.message, /HTTP 404/, "原因交给 T3 的“没下载成功”提示");
+      const s = u.state();
+      assert.deepEqual([s.status, s.errorContext, s.downloadPercent], ["available", "download", null], "T3 的按钮显示“下载失败，点一下重试”");
+      const retry = u.download();
+      assert.deepEqual([u.state().status, u.state().errorContext, u.state().message], ["downloading", null, null], "重试时清掉上次的错误");
+      await retry;
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -205,14 +302,20 @@ module.exports = (test) => {
     }
   });
 
-  test("自动更新：窗口里检查新版、确认后轮询进度，出错能重试", async () => {
+  test("自动更新：窗口里跟着 T3 的更新状态显示一行状态（提示都由 T3 弹），启动时报告上次结果", async () => {
     const { hostSource } = require("../lib/build.cjs");
-    let statuses = [];
-    const started = [];
-    const bridge = { update: { start: async (tag) => started.push(tag), status: async () => statuses.shift(), result: async () => null } };
+    let push = null;
+    let checkResult = null;
+    let lastResult = { ok: true, version: "0.5.0", warning: "没能替换「应用程序」里的官方版（EPERM），这次用下载的官方包安装" };
+    const desktopBridge = {
+      onUpdateState: (fn) => (push = fn),
+      getUpdateState: async () => ({ status: "idle" }),
+      checkForUpdate: async () => checkResult,
+    };
+    const bridge = { update: { result: async () => lastResult } };
     const ctx = vm.createContext({
       bind: { React: { Component: class {}, createElement: (type, props, ...children) => ({ type, props, children }), useSyncExternalStore: (_s, get) => get() }, jsx: {}, choices: () => [], version: "0.4.0" },
-      window: { t3xServerBridge: { claim: () => bridge } },
+      window: { t3xServerBridge: { claim: () => bridge }, desktopBridge },
       document: { documentElement: { lang: "zh" } },
       MutationObserver: class {
         observe() {}
@@ -221,66 +324,75 @@ module.exports = (test) => {
       URL,
       TextDecoder,
       TextEncoder,
-      setTimeout,
+      setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 5)),
     });
-    vm.runInContext(`${hostSource()}\nthis.api = { checkHostUpdate, startHostUpdate, hostUpdateText, HostVersion, get hostUpdate() { return hostUpdate; } };`, ctx);
+    vm.runInContext(`${hostSource()}\nthis.api = { checkHostUpdate, bootHostUpdate, HostVersion };`, ctx);
     const { api } = ctx;
-    let release = "v0.4.0";
-    let pkg = {};
-    const fetched = [];
-    const confirms = [];
     const toasts = [];
-    const SHA_V5 = "b".repeat(40);
-    ctx.fetchBytes = async (url) => {
-      fetched.push(url);
-      const body = url.includes("/commits/") ? SHA_V5 : JSON.stringify(url.includes("/contents/") ? pkg : { tag_name: release });
-      return new TextEncoder().encode(body);
-    };
-    ctx.showConfirm = async (message) => (confirms.push(message), confirms.length > 1);
     ctx.showToast = (t) => toasts.push(t);
 
-    // 标题旁的版本行：文字和有没有“检查更新”按钮
     const Button = function Button() {};
-    const versionLine = () => {
+    const line = () => {
       const el = api.HostVersion({ ui: { Button } });
       const text = (n) => (n == null ? "" : typeof n === "string" ? n : Array.isArray(n) ? n.map(text).join("") : n.type === Button ? "[按钮]" : text(n.children));
-      return text(el.children);
+      return { text: text(el.children), title: el.children[0].props.title };
     };
-    assert.equal(versionLine(), "T3 Code Extensions 0.4.0[按钮]", "还没查过：只有版本和按钮");
-    assert.equal((await api.checkHostUpdate()).state, "latest");
-    assert.equal(versionLine(), "T3 Code Extensions 0.4.0 · 已是最新版[按钮]");
-    assert.deepEqual(fetched, ["https://api.github.com/repositories/1471226568/releases/latest"], "按仓库 ID 查；不比现在新就不往下读");
-    release = "v0.5.0";
-    pkg = { version: "0.5.0" };
-    assert.match((await api.checkHostUpdate()).error, /不是能自动更新/, "没写 t3Version 的版本不提示");
-    assert.deepEqual(fetched.slice(-2), ["https://api.github.com/repositories/1471226568/commits/v0.5.0", `https://api.github.com/repositories/1471226568/contents/package.json?ref=${SHA_V5}`], "package.json 也按仓库 ID 读，读的是 tag 指向的那个提交");
-    pkg = { version: "0.5.0", t3Version: "0.1.13" };
-    assert.deepEqual({ ...(await api.checkHostUpdate()) }, { state: "available", tag: "v0.5.0", sha: SHA_V5, version: "0.5.0", t3Version: "0.1.13" });
-    assert.equal(versionLine(), "T3 Code Extensions 0.4.0 · 有新版 0.5.0[按钮]");
+    assert.equal(line().text, "T3 Code Extensions 0.4.0[按钮]", "还没有状态：只有版本和“检查更新”");
 
-    await api.startHostUpdate(); // 第一次取消
-    assert.match(confirms[0], /^更新到 T3 Code Extensions 0\.5\.0？\n.*不是 0\.1\.13 时.*约 230 MB/, "说清楚什么时候要下官方包、多大");
-    assert.deepEqual(started, []);
-    statuses = [{ phase: "downloading", step: "official", version: "0.1.13", got: 50 << 20, total: 100 << 20 }, { phase: "restarting" }];
-    const seen = [];
-    const running = api.startHostUpdate();
-    await new Promise((r) => setTimeout(r, 100));
-    seen.push(api.hostUpdateText(api.hostUpdate));
-    await running;
-    assert.deepEqual(started.map((r) => ({ ...r })), [{ tag: "v0.5.0", sha: SHA_V5 }], "主进程按确认时的那个提交下载");
-    assert.equal(seen[0], "正在下载 官方 T3 Code 0.1.13… 50% · 50 / 100 MB");
-    assert.equal(api.hostUpdate.progress.phase, "restarting");
-    assert.equal((await api.checkHostUpdate()).progress.phase, "restarting", "更新中不再检查");
-    assert.equal(versionLine(), "T3 Code Extensions 0.4.0 · 有新版 0.5.0", "更新中不给检查按钮");
+    await api.bootHostUpdate();
+    assert.deepEqual(toasts.map((t) => ({ ...t })), [{ type: "success", title: "已更新到 T3 Code Extensions 0.5.0" }], "上次更新的结果只说一句，不带细节");
+    assert.equal(typeof push, "function", "跟着主进程推的状态");
 
-    // 出错：提示条留着，带上原因，可以重试
-    vm.runInContext(`hostUpdate = { state: 'available', tag: 'v0.5.0', sha: '${SHA_V5}', version: '0.5.0', t3Version: '0.1.12' };`, ctx);
-    statuses = [{ phase: "error", error: "下载失败（HTTP 404）" }];
-    await api.startHostUpdate();
-    assert.equal(api.hostUpdate.state, "available");
-    assert.equal(api.hostUpdate.progress, null);
-    assert.equal(api.hostUpdate.error, "下载失败（HTTP 404）");
-    assert.deepEqual(toasts.map((t) => [t.type, t.title]), [["error", "更新失败：下载失败（HTTP 404）"]]);
+    push({ status: "available", availableVersion: "0.5.0", errorContext: null, t3x: { official: "0.1.13" } });
+    assert.equal(line().text, "T3 Code Extensions 0.4.0 · 有新版 0.5.0，需下载 T3 Code 0.1.13[按钮]", "说清这次要不要下官方包");
+    push({ status: "available", availableVersion: "0.5.0", errorContext: null, t3x: { official: null } });
+    assert.equal(line().text, "T3 Code Extensions 0.4.0 · 有新版 0.5.0[按钮]");
+    push({ status: "downloading", downloadPercent: 42, errorContext: null });
+    assert.equal(line().text, "T3 Code Extensions 0.4.0 · 下载中 42%", "下载中不给“检查更新”");
+    push({ status: "downloaded", downloadedVersion: "0.5.0", errorContext: null });
+    assert.equal(line().text, "T3 Code Extensions 0.4.0 · 0.5.0 已下载");
+    push({ status: "available", availableVersion: "0.5.0", errorContext: "download", message: "下载失败（HTTP 404）" });
+    assert.deepEqual(line(), { text: "T3 Code Extensions 0.4.0 · 下载失败[按钮]", title: "下载失败（HTTP 404）" }, "原因放在悬停提示里");
+    assert.equal(toasts.length, 1, "下载完、下载失败的提示由 T3 自己弹，这里不重复");
+
+    checkResult = { checked: false, state: { status: "idle", errorContext: null, message: "GitHub 的访问次数用完了，过一会儿再试" } };
+    await api.checkHostUpdate();
+    assert.deepEqual(line(), { text: "T3 Code Extensions 0.4.0 · 检查失败[按钮]", title: "GitHub 的访问次数用完了，过一会儿再试" });
+    push({ status: "checking", errorContext: null });
+    assert.equal(line().text, "T3 Code Extensions 0.4.0 · 检查中…", "侧栏又查了一次：不再显示上次的失败");
+    checkResult = { checked: true, state: { status: "up-to-date", errorContext: null } };
+    await api.checkHostUpdate();
+    assert.equal(line().text, "T3 Code Extensions 0.4.0 · 已是最新版[按钮]");
+
+    lastResult = { ok: false, error: "官方安装包不是 T3 Code 0.1.13" };
+    await api.bootHostUpdate();
+    assert.deepEqual({ ...toasts.at(-1) }, { type: "error", title: "T3 Code Extensions 没有更新成功", description: "官方安装包不是 T3 Code 0.1.13" });
+  });
+
+  test("自动更新：官方安装包不对时，连缓存里的那份一起删掉，下次重新下", () => {
+    const { unpackOfficial } = require("../install.cjs");
+    const { T3_VERSION } = require("../lib/patch.cjs");
+    const dir = tmp("t3x-official-");
+    try {
+      const cache = path.join(dir, "cache");
+      fs.mkdirSync(cache);
+      const cached = path.join(cache, `T3-Code-${T3_VERSION}-${process.arch === "arm64" ? "arm64" : "x64"}.zip`);
+      fs.writeFileSync(cached, "not a zip");
+      const zip = path.join(dir, "official.zip");
+      fs.linkSync(cached, zip); // 主进程从缓存硬链接过来的
+      fs.writeFileSync(path.join(cache, "update.log"), "x");
+      const log = console.log;
+      console.log = () => {};
+      try {
+        assert.throws(() => unpackOfficial(zip, path.join(dir, "out"), cache));
+      } finally {
+        console.log = log;
+      }
+      assert(!fs.existsSync(cached), "缓存里的坏包删掉了");
+      assert(fs.existsSync(path.join(cache, "update.log")), "别的不动");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("自动更新：替换官方版，比新版还新或者换不了时不动它", () => {
