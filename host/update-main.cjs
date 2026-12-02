@@ -17,7 +17,7 @@ const t3xUpdateMain = (() => {
   // 按仓库 ID 查和下载：仓库或账号改名、旧名字被别人占用时也不会下到别人的代码
   const REPO_ID = 1471226568;
   const GH_API = "https://api.github.com";
-  const OFFICIAL_APP = "/Applications/T3 Code (Beta).app"; // 和 install.cjs 的 DEFAULT_SOURCE 一致
+  const OFFICIAL_APP = process.platform === "linux" ? "/opt/T3 Code (Beta)" : "/Applications/T3 Code (Beta).app"; // 和 install.cjs 的 DEFAULT_SOURCE 一致
   const TAG_RE = /^v\d{1,4}\.\d{1,4}\.\d{1,4}$/;
   const SHA_RE = /^[0-9a-f]{40}$/;
   const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
@@ -33,8 +33,12 @@ const t3xUpdateMain = (() => {
     install: "desktop:update-install",
     channel: "desktop:update-set-channel",
   };
-  const cacheDir = (home) => path.join(home, "Library", "Caches", "t3code-extensions");
-  const officialFile = (version, arch) => `T3-Code-${version}-${arch === "arm64" ? "arm64" : "x64"}.zip`;
+  const cacheDir = (home, platform = process.platform, env = process.env) => platform === "linux"
+    ? path.join(env?.XDG_CACHE_HOME?.trim() || path.join(home, ".cache"), "t3code-extensions")
+    : path.join(home, "Library", "Caches", "t3code-extensions");
+  const officialFile = (version, arch, platform = process.platform) => platform === "linux"
+    ? `T3-Code-${version}-${arch === "arm64" ? "arm64" : "amd64"}.deb`
+    : `T3-Code-${version}-${arch === "arm64" ? "arm64" : "x64"}.zip`;
   const fail = (msg) => {
     throw new Error(`t3x: ${msg}`);
   };
@@ -72,7 +76,30 @@ const t3xUpdateMain = (() => {
   }
 
   /** 官方版的版本号；没装或那里放的不是官方 T3（Bundle ID 不对）返回 null，这时要下官方包。 */
-  function officialVersion(app = OFFICIAL_APP) {
+  function officialVersion(app = OFFICIAL_APP, platform = process.platform) {
+    if (platform === "linux") {
+      let fd;
+      try {
+        // Electron 的 fs 会把 asar 当目录；原始 fs 才能按字节读头部。
+        const raw = process.versions.electron ? require("original-fs") : fs;
+        fd = raw.openSync(path.join(app, "resources", "app.asar"), "r");
+        const first = Buffer.alloc(16);
+        if (raw.readSync(fd, first, 0, 16, 0) !== 16) return null;
+        const headerSize = first.readUInt32LE(4);
+        const jsonSize = first.readUInt32LE(12);
+        if (headerSize < 8 || jsonSize > headerSize - 8 || headerSize > (16 << 20)) return null;
+        const header = Buffer.alloc(jsonSize);
+        if (raw.readSync(fd, header, 0, jsonSize, 16) !== jsonSize) return null;
+        const entry = JSON.parse(header).files?.["package.json"];
+        if (!entry || entry.unpacked || !Number.isSafeInteger(entry.size) || entry.size < 0 || entry.size > (1 << 20) || !/^\d+$/.test(entry.offset)) return null;
+        const pkgBytes = Buffer.alloc(entry.size);
+        if (raw.readSync(fd, pkgBytes, 0, entry.size, 8 + headerSize + Number(entry.offset)) !== entry.size) return null;
+        const pkg = JSON.parse(pkgBytes);
+        return pkg.name === "t3code" ? pkg.version : null;
+      } catch { return null; } finally {
+        if (fd !== undefined) (process.versions.electron ? require("original-fs") : fs).closeSync(fd);
+      }
+    }
     const read = (key) => execFileSync("plutil", ["-extract", key, "raw", "-o", "-", path.join(app, "Contents", "Info.plist")], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     try {
       return read("CFBundleIdentifier") === "com.t3tools.t3code" ? read("CFBundleShortVersionString") : null;
@@ -82,23 +109,23 @@ const t3xUpdateMain = (() => {
   }
 
   /** 这次要不要下官方安装包：「应用程序」里不是这个版本、缓存里也没有时要下。 */
-  const needsOfficial = (t3Version, { home, arch, official }) => official !== t3Version && !fs.existsSync(path.join(cacheDir(home), officialFile(t3Version, arch)));
+  const needsOfficial = (t3Version, { home, arch, official, platform = process.platform, env = process.env }) => official !== t3Version && !fs.existsSync(path.join(cacheDir(home, platform, env), officialFile(t3Version, arch, platform)));
 
   /**
    * 下载并解开这一版，返回下载目录和更新器的命令行参数。release：{ tag: "vX.Y.Z", sha: tag 指向的提交 }（查新版时读的就是这个提交的 package.json）。
    * deps：fetch、home、arch、official（「应用程序」里官方版的版本号）、progress({ step, got, total })。
    */
-  async function prepare(release, { fetch, home, arch, official, progress }) {
+  async function prepare(release, { fetch, home, arch, official, progress, platform = process.platform, env = process.env }) {
     const { tag, sha } = release ?? {};
     if (typeof tag !== "string" || !TAG_RE.test(tag)) fail(`版本号无效：${String(tag).slice(0, 40)}`);
     if (typeof sha !== "string" || !SHA_RE.test(sha)) fail("提交号无效");
-    const root = cacheDir(home);
+    const root = cacheDir(home, platform, env);
     fs.mkdirSync(root, { recursive: true, mode: 0o700 });
     // 上次没走完的下载目录：一小时以上没动的才清，免得删到还在跑的更新器手里的；
     // 里面有旧版 app 的是回滚失败时留下的唯一一份（install.cjs update 会报出路径），永远不清
     for (const name of fs.readdirSync(root)) {
       const dir = path.join(root, name);
-      if (!name.startsWith("work-") || fs.existsSync(path.join(dir, PREVIOUS_APP))) continue;
+      if (!name.startsWith("work-") || fs.existsSync(path.join(dir, PREVIOUS_APP)) || fs.existsSync(path.join(dir, "t3code-extensions.previous"))) continue;
       if (Date.now() - fs.statSync(dir).mtimeMs > STALE_MS) fs.rmSync(dir, { recursive: true, force: true });
     }
     const work = fs.mkdtempSync(path.join(root, "work-"));
@@ -117,17 +144,17 @@ const t3xUpdateMain = (() => {
     if (pkg?.version !== tag.slice(1) || !VERSION_RE.test(pkg?.t3Version ?? "") || !fs.existsSync(path.join(src, "install.cjs"))) fail(`${tag} 不是能自动更新的版本`);
     if (official !== pkg.t3Version) {
       const v = pkg.t3Version;
-      const zip = path.join(work, "official.zip");
-      const cached = path.join(root, officialFile(v, arch));
+      const zip = path.join(work, platform === "linux" ? "official.deb" : "official.zip");
+      const cached = path.join(root, officialFile(v, arch, platform));
       if (fs.existsSync(cached)) fs.linkSync(cached, zip);
       else {
-        const total = await download(fetch, `https://github.com/pingdotgg/t3code/releases/download/v${v}/${officialFile(v, arch)}`, zip, MAX.official, (got, total) => progress({ step: "official", version: v, got, total }));
+        const total = await download(fetch, `https://github.com/pingdotgg/t3code/releases/download/v${v}/${officialFile(v, arch, platform)}`, zip, MAX.official, (got, total) => progress({ step: "official", version: v, got, total }));
         // 下完整（大小核对过）的才留：以后针对同一个 T3 版本的更新直接用，「应用程序」里的官方版没换成也不用再下。
         // 先放新的再清旧的（只留一个版本）；留不下来也不影响这次安装。包不对时更新器会把它删掉（install.cjs 的 unpackOfficial）
         if (total) {
           try {
             fs.linkSync(zip, cached);
-            for (const name of fs.readdirSync(root)) if (/^T3-Code-.+\.zip$/.test(name) && name !== path.basename(cached)) fs.rmSync(path.join(root, name), { force: true });
+            for (const name of fs.readdirSync(root)) if (/^T3-Code-.+\.(?:zip|deb)$/.test(name) && name !== path.basename(cached)) fs.rmSync(path.join(root, name), { force: true });
           } catch (error) {
             console.error("t3x: 没能把官方安装包留在缓存里", error);
           }
@@ -166,7 +193,7 @@ const t3xUpdateMain = (() => {
 
   /** 起更新器（install.cjs update），等它写出 ready（参数校验完、自己的代码加载完）再退出 app：它起不来时用户还在 app 里。 */
   async function launch({ work, args }, deps) {
-    const logFile = path.join(cacheDir(deps.home), "update.log");
+    const logFile = path.join(cacheDir(deps.home, deps.platform, deps.env), "update.log");
     fs.rmSync(path.join(work, "ready"), { force: true }); // 重试时上一次的更新器留下的报到不算
     const log = fs.openSync(logFile, "w");
     let child;
@@ -281,8 +308,8 @@ const t3xUpdateMain = (() => {
   }
 
   /** 上次更新的结果（更新器写的），读一次就删；没有返回 null。 */
-  function takeResult(home) {
-    const file = path.join(cacheDir(home), "update-result.json");
+  function takeResult(home, platform = process.platform, env = process.env) {
+    const file = path.join(cacheDir(home, platform, env), "update-result.json");
     let text;
     try {
       text = fs.readFileSync(file, "utf8");
@@ -343,7 +370,7 @@ const t3xUpdateMain = (() => {
     electron.ipcMain.handle("t3x:update:result", guard(() => takeResult(home)));
   }
 
-  return { cacheDir, prepare, createUpdater, takeResult, install };
+  return { cacheDir, officialFile, officialVersion, prepare, createUpdater, takeResult, install };
 })();
 if (process.versions.electron && process.type === "browser") t3xUpdateMain.install(require("electron"), t3xServerMain.guard, t3xHostVersion);
 // @node-only

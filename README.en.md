@@ -7,7 +7,7 @@
 **An unofficial extension host and marketplace for T3 Code**<br/>
 Once installed, T3 Code's settings get an "Extensions" page where you install extensions, turn them on and off, and change their settings.
 
-<p align="center"><a href="https://github.com/ZiHao256/t3code-extensions/releases/latest"><img src="https://img.shields.io/github/v/release/ZiHao256/t3code-extensions?style=flat-square&label=version&color=7c3aed" alt="Version" /></a> <a href="https://github.com/pingdotgg/t3code/releases/tag/v0.1.13"><img src="https://img.shields.io/badge/T3_Code-0.1.13-0ea5e9?style=flat-square" alt="T3 Code 0.1.13" /></a> <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A5%2022-339933?style=flat-square" alt="Node.js ≥ 22" /></a> <img src="https://img.shields.io/badge/dependencies-0-22c55e?style=flat-square" alt="Zero dependencies" /> <img src="https://img.shields.io/badge/platform-macOS-64748b?style=flat-square" alt="macOS" /> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT license" /></a></p>
+<p align="center"><a href="https://github.com/ZiHao256/t3code-extensions/releases/latest"><img src="https://img.shields.io/github/v/release/ZiHao256/t3code-extensions?style=flat-square&label=version&color=7c3aed" alt="Version" /></a> <a href="https://github.com/pingdotgg/t3code/releases/tag/v0.1.13"><img src="https://img.shields.io/badge/T3_Code-0.1.13-0ea5e9?style=flat-square" alt="T3 Code 0.1.13" /></a> <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A5%2022-339933?style=flat-square" alt="Node.js ≥ 22" /></a> <img src="https://img.shields.io/badge/dependencies-0-22c55e?style=flat-square" alt="Zero dependencies" /> <img src="https://img.shields.io/badge/platform-macOS%20%2F%20Linux-64748b?style=flat-square" alt="macOS / Linux" /> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT license" /></a></p>
 
 **[⬇ Install](#quick-start)** · [Screenshots](#screenshots) · [Extensions](#extensions) · [Writing extensions](docs/writing-extensions.en.md) · [Docs](#docs)
 
@@ -15,7 +15,7 @@ Once installed, T3 Code's settings get an "Extensions" page where you install ex
 
 </div>
 
-> This is a personal, unofficial project. It has nothing to do with T3 Tools, Inc. and isn't endorsed by them. Installing it copies the official T3 Code on your Mac and changes the copy; the official app stays as it is.
+> This is a personal, unofficial project. It has nothing to do with T3 Tools, Inc. and isn't endorsed by them. Installing it copies the official T3 Code on your computer and changes the copy; the official app stays as it is.
 
 ## Screenshots
 
@@ -47,7 +47,7 @@ Community extensions are GitHub repositories with the `t3code-extension` topic. 
 
 ## Quick start
 
-Requirements: the official T3 Code (Beta) in `/Applications`, and Node.js 22 or later. Each host version supports exactly one T3 version:
+Supports macOS and Linux desktops (x64 / arm64, X11 / Wayland). Requires official T3 Code (Beta) and Node.js 22 or later. macOS uses `/Applications`; Linux accepts a `.deb`, `.AppImage`, or unpacked Electron directory. Each host version supports exactly one T3 version:
 
 | T3 Code | Use |
 |---|---|
@@ -61,7 +61,7 @@ node install.cjs install             # shares ~/.t3 with the official app; the t
 node install.cjs install --isolated  # or: separate data, can run alongside the official app
 ```
 
-The installed app is `~/Applications/T3 Code Extensions.app`. After that, update the host with the update button in T3's sidebar. To have a coding agent install it, or for the install steps, uninstalling and switching from older versions, see [Install and update](docs/install.en.md).
+macOS installs to `~/Applications/T3 Code Extensions.app`; Linux uses `${XDG_DATA_HOME:-~/.local/share}/t3code-extensions`, with **T3 Code Extensions** in the application menu. To select a Linux package: `node install.cjs install --isolated ~/Downloads/T3-Code-0.1.13-amd64.deb` (use the matching package on arm64). After that, update the host with the update button in T3's sidebar. To have a coding agent install it, or for the install steps, uninstalling and switching from older versions, see [Install and update](docs/install.en.md).
 
 The first time the app reaches your local network (for example, a terminal or an agent SSHing into another computer), macOS asks whether to allow it to find devices on your local network. Choose Allow. If you chose Don't Allow, turn on T3 Code Extensions in System Settings → Privacy & Security → Local Network.
 

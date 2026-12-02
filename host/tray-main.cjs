@@ -16,6 +16,8 @@ const t3xTrayMain = (() => {
   const POPOVER_FRAME_RE = /^t3x-tray:([a-z0-9][a-z0-9.-]{1,63}):([A-Za-z0-9_-]{24})$/;
   const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const PNG_PREFIX = "data:image/png;base64,";
+  // Linux 托盘不能只靠 title 显示；没有图标时用可见的 T。
+  const FALLBACK_ICON = PNG_PREFIX + "iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAAAjElEQVR4nO3U0Q3AIAgEUOfqbF25M7QLKJHjjtCWS/g0vJjTMb6S87hua0og0nAoRAJjYcIoNiQEU2PcqFKgLMwWanWIFTeqFMi6VjVoimqQBUJfCLJ4C9WgBjXodyAUxQS5fuoGoSgWaIopCfKiGCATE+kTrTevAGWgXBglDIYoUBQMA0aHILgUREYe3ONM45yN+KEAAAAASUVORK5CYII=";
   const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
   // 图标按 2x 显示：宽 512、高 64 像素是 256×32 点，够画“图标 + 状态标签”
   const LIMIT = { items: 60, title: 40, tooltip: 1000, label: 120, detail: 120, icon: 64 << 10, iconW: 512, iconH: 64 };
@@ -97,7 +99,7 @@ const t3xTrayMain = (() => {
     frame: false,
     transparent: true,
     backgroundColor: "#00000000",
-    type: "panel",
+    ...(process.platform === "darwin" ? { type: "panel" } : {}),
     hasShadow: true,
     resizable: false,
     movable: false,
@@ -116,11 +118,12 @@ const t3xTrayMain = (() => {
     const trays = new Map(); // `${窗口 id}:${扩展 id}` -> { tray, icon, template, menu, size, popover, hiddenAt, sender, id, openToken, expect }
     const watched = new Set(); // 已经挂了清理监听的窗口 id
     const image = (icon, template) => {
+      if (!icon && process.platform !== "darwin") icon = FALLBACK_ICON;
       const img = electron.nativeImage.createEmpty();
       if (!icon) return img;
       img.addRepresentation({ scaleFactor: 2, dataURL: icon });
       if (img.isEmpty()) fail("icon 解不出图片");
-      img.setTemplateImage(template);
+      img.setTemplateImage?.(template);
       return img;
     };
     // 小窗只由这里销毁（destroy 不触发 close）；用户关它（比如 Cmd+W）只是收起，见 attach
@@ -180,6 +183,16 @@ const t3xTrayMain = (() => {
     // 摆在图标正下方，左右不出屏幕
     const place = (t) => {
       const b = t.tray.getBounds();
+      if (!b || (b.width === 0 && b.height === 0)) {
+        const pt = electron.screen.getCursorScreenPoint?.() ?? { x: 0, y: 0 };
+        const wa = (electron.screen.getDisplayNearestPoint?.(pt) ?? electron.screen.getPrimaryDisplay?.()).workArea;
+        const width = Math.min(t.size.width, wa.width - POPOVER.gap * 2);
+        const height = Math.min(t.size.height, wa.height - POPOVER.gap * 2);
+        const x = clamp(Math.round(pt.x - width / 2), wa.x + POPOVER.gap, wa.x + wa.width - width - POPOVER.gap);
+        const y = clamp(Math.round(pt.y + POPOVER.gap), wa.y + POPOVER.gap, wa.y + wa.height - height - POPOVER.gap);
+        t.popover.setBounds({ x, y, width, height });
+        return;
+      }
       const wa = electron.screen.getDisplayMatching(b).workArea;
       const { width, height } = t.size;
       const x = clamp(Math.round(b.x + b.width / 2 - width / 2), wa.x + POPOVER.gap, wa.x + wa.width - width - POPOVER.gap);
@@ -220,7 +233,7 @@ const t3xTrayMain = (() => {
         t.tray.setImage(img);
         Object.assign(t, { icon: s.icon, template: s.template });
       }
-      t.tray.setTitle(s.title);
+      t.tray.setTitle?.(s.title);
       t.tray.setToolTip(s.tooltip);
       t.menu = s.items.length ? electron.Menu.buildFromTemplate(menuTemplate(s.items, (itemId) => select(sender, id, itemId))) : null;
       t.size = s.popover;
@@ -251,7 +264,8 @@ const t3xTrayMain = (() => {
       if (trays.get(`${t.sender.id}:${t.id}`) !== t || !t.size || (t.popover && !t.popover.isDestroyed())) return win.destroy();
       t.popover = win;
       // 不带 skipTransformProcessType 时 Electron 会 app.dock.hide()：T3 变成没有 Dock 图标、没有菜单栏的后台 App
-      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+      if (process.platform === "darwin") win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+      else { try { win.setVisibleOnAllWorkspaces?.(true); } catch {} }
       win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       win.webContents.on("will-navigate", (event) => event.preventDefault());
       win.on("blur", () => hide(t));

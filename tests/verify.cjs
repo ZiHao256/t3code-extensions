@@ -198,7 +198,7 @@ test("主程序换成自己的 Mach-O UUID：只改 LC_UUID 的 16 字节，值�
     assert.throws(() => setExecutableUuid(exe), /LC_UUID 格式不对/);
     assert(fs.readFileSync(exe).equals(macho), "格式不对时不能写");
     fs.writeFileSync(exe, fs.readFileSync(process.execPath)); // 真的 Mach-O 也能认
-    setExecutableUuid(exe);
+    if (process.platform === "darwin") setExecutableUuid(exe);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -209,11 +209,11 @@ const ADDED_SLOTS = {
   t3xBadge: "badge", t3xSkeleton: "skeleton", t3xAlertAction: "alert-action", t3xEmpty: "empty",
   t3xEmptyHeader: "empty-header", t3xEmptyTitle: "empty-title", t3xEmptyDescription: "empty-description", t3xEmptyContent: "empty-content",
 };
-const official = process.argv[2] ?? "/Applications/T3 Code (Beta).app";
-const asarFile = path.join(official, "Contents", "Resources", "app.asar");
+const official = process.argv[2] ?? (process.platform === "darwin" ? "/Applications/T3 Code (Beta).app" : "/opt/T3 Code (Beta)");
+const asarFile = official.endsWith(".app") ? path.join(official, "Contents", "Resources", "app.asar") : path.join(official, "resources", "app.asar");
 const { T3_VERSION } = require("../lib/patch.cjs");
 const officialVersion = fs.existsSync(asarFile)
-  ? require("node:child_process").execFileSync("plutil", ["-extract", "CFBundleShortVersionString", "raw", path.join(official, "Contents", "Info.plist")], { encoding: "utf8" }).trim()
+  ? !official.endsWith(".app") ? JSON.parse(readAsar(asarFile).read("package.json")).version : require("node:child_process").execFileSync("plutil", ["-extract", "CFBundleShortVersionString", "raw", path.join(official, "Contents", "Info.plist")], { encoding: "utf8" }).trim()
   : null;
 if (officialVersion === T3_VERSION) {
   test(`补丁打到官方 ${T3_VERSION}，asar 写出后能读回`, () => {
@@ -662,9 +662,10 @@ test("zip 解包：存储和 deflate、外壳目录、大小上限", async () =>
   }
 });
 
-require("./server-tests.cjs")(test);
+require("./server-tests.cjs")((name, fn) => test(name, require("./platform-module.cjs").socketFixtures(fn)));
 require("./agent-tests.cjs")(test);
 require("./update-tests.cjs")(test);
+require("./linux-tests.cjs")(test);
 require("./tray-tests.cjs")(test);
 require("./popover-tests.cjs")(test);
 require("./internals-tests.cjs")(test);

@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const trayMain = require("../host/tray-main.cjs");
+const trayMain = require("./platform-module.cjs")("../host/tray-main.cjs", "darwin");
 const { PNG, fakeElectron } = require("./fake-electron.cjs");
 
 const ROOT = path.join(__dirname, "..");

@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
 const pure = require("../host/pure.js");
-const updateMain = require("../host/update-main.cjs");
+const updateMain = require("./platform-module.cjs")("../host/update-main.cjs", "darwin");
 
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 
@@ -395,7 +395,8 @@ module.exports = (test) => {
     }
   });
 
-  test("自动更新：替换官方版，比新版还新或者换不了时不动它", () => {
+  // 这一项调用系统 plutil / lsof，并检查普通用户的目录权限。
+  if (process.platform === "darwin") test("自动更新：替换官方版，比新版还新或者换不了时不动它", () => {
     const { replaceOfficial } = require("../install.cjs");
     const dir = tmp("t3x-official-");
     try {

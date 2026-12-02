@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
 const pure = require("../host/pure.js");
-const trayMain = require("../host/tray-main.cjs");
+const trayMain = require("./platform-module.cjs")("../host/tray-main.cjs", "darwin");
 
 const ROOT = path.join(__dirname, "..");
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
