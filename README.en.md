@@ -63,6 +63,8 @@ node install.cjs install --isolated  # or: separate data, can run alongside the 
 
 The installed app is `~/Applications/T3 Code Extensions.app`. After that, you can update the host from the top of Settings → Extensions. To have a coding agent install it, or for the install steps, uninstalling and switching from older versions, see [Install and update](docs/install.en.md).
 
+The first time the app reaches your local network (for example, a terminal or an agent SSHing into another computer), macOS asks whether to allow it to find devices on your local network. Choose Allow. If you chose Don't Allow, turn on T3 Code Extensions in System Settings → Privacy & Security → Local Network.
+
 ## Docs
 
 - **[Install and update](docs/install.en.md)**: a prompt for installing with an agent, what installation does, updating in the app, uninstalling, switching from older versions or T3 Code Enhancer

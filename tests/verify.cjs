@@ -161,6 +161,49 @@ test("宿主运行时能在 ES 模块里编译", () => {
   }
 });
 
+test("主程序换成自己的 Mach-O UUID：只改 LC_UUID 的 16 字节，值由 bundle id 推出，重装后不变", () => {
+  const { setExecutableUuid } = require("../install.cjs");
+  // 最小 64 位 Mach-O：32 字节头，一条 24 字节的占位命令，再是 LC_UUID，UUID 落在第 64 字节
+  const macho = Buffer.alloc(256, 0xaa);
+  macho.writeUInt32LE(0xfeedfacf, 0);
+  macho.writeUInt32LE(2, 16);
+  macho.writeUInt32LE(0x2, 32);
+  macho.writeUInt32LE(24, 36);
+  macho.writeUInt32LE(0x1b, 56);
+  macho.writeUInt32LE(24, 60);
+  const fat = Buffer.alloc(4096 + 2 * macho.length);
+  fat.writeUInt32BE(0xcafebabe, 0);
+  fat.writeUInt32BE(2, 4);
+  for (let i = 0; i < 2; i++) {
+    fat.writeUInt32BE(4096 + i * macho.length, 16 + i * 20);
+    fat.writeUInt32BE(macho.length, 20 + i * 20);
+    macho.copy(fat, 4096 + i * macho.length);
+  }
+  // 写死推算方式：改了它，已经允许过的用户会被再问一次
+  const uuid = (i) => require("node:crypto").createHash("sha256").update(`local.t3-extensions.app/${i}`).digest().subarray(0, 16);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "t3x-uuid-"));
+  try {
+    const exe = path.join(dir, "exe");
+    for (const [input, at] of [[macho, [64]], [fat, [4096 + 64, 4096 + 256 + 64]]]) {
+      const want = Buffer.from(input);
+      at.forEach((off, i) => uuid(i).copy(want, off));
+      fs.writeFileSync(exe, input);
+      setExecutableUuid(exe);
+      assert(fs.readFileSync(exe).equals(want), "只该改 LC_UUID 的 16 字节");
+      setExecutableUuid(exe);
+      assert(fs.readFileSync(exe).equals(want), "再做一次应该不变");
+    }
+    macho.writeUInt32LE(16, 60);
+    fs.writeFileSync(exe, macho);
+    assert.throws(() => setExecutableUuid(exe), /LC_UUID 格式不对/);
+    assert(fs.readFileSync(exe).equals(macho), "格式不对时不能写");
+    fs.writeFileSync(exe, fs.readFileSync(process.execPath)); // 真的 Mach-O 也能认
+    setExecutableUuid(exe);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // appearancePatch 补导入的组件各自的 data-slot（作用域 hook 没有，靠导出名核对）
 const ADDED_SLOTS = {
   t3xBadge: "badge", t3xSkeleton: "skeleton", t3xAlertAction: "alert-action", t3xEmpty: "empty",

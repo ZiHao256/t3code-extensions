@@ -3,6 +3,7 @@
 // macOS：把官方 T3 Code（版本见 lib/patch.cjs 的 T3_VERSION）复制一份到 ~/Applications，打上扩展宿主补丁，本机重新签名。官方版不动。
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -76,6 +77,31 @@ function patchArchive(asarFile, patches, outFile) {
   return writeAsar(asar, replacements, outFile);
 }
 
+/** 主程序每个架构切片里 LC_UUID 那 16 个字节的位置（单架构或 universal）。 */
+function uuidOffsets(data) {
+  const fat = data.readUInt32BE(0) === 0xcafebabe;
+  const bases = fat ? Array.from({ length: data.readUInt32BE(4) }, (_, i) => data.readUInt32BE(16 + i * 20)) : [0];
+  return bases.map((base) => {
+    assert.equal(data.readUInt32LE(base), 0xfeedfacf, "主程序不是 64 位 Mach-O");
+    for (let i = 0, off = base + 32; i < data.readUInt32LE(base + 16); i++, off += data.readUInt32LE(off + 4)) {
+      if (data.readUInt32LE(off) !== 0x1b) continue; // LC_UUID
+      assert(data.readUInt32LE(off + 4) === 24 && off + 24 <= data.length, "主程序的 LC_UUID 格式不对");
+      return off + 8;
+    }
+    throw new Error("主程序里没有 LC_UUID");
+  });
+}
+
+/**
+ * macOS 的本地网络权限除了签名还看主程序 UUID（TN3179）。实测和官方版同一个 UUID 时，这里的终端和 agent 连局域网会被静默拦截，也不弹授权框。
+ * UUID 由 BUNDLE_ID 推出，更新后不变：实测签名变了、UUID 和 bundle id 不变时授权沿用，不用再点允许。
+ */
+function setExecutableUuid(exe) {
+  const data = fs.readFileSync(exe);
+  uuidOffsets(data).forEach((off, i) => crypto.createHash("sha256").update(`${BUNDLE_ID}/${i}`).digest().copy(data, off, 0, 16));
+  fs.writeFileSync(exe, data);
+}
+
 function verifyOfficial(app) {
   try {
     execFileSync("codesign", ["--verify", "--deep", "--strict", "--test-requirement", `=anchor apple generic and certificate leaf[subject.OU] = "${T3_TEAM_ID}"`, app], {
@@ -133,6 +159,7 @@ function withBuild(source, isolated, place) {
       ...(isolated ? { T3CODE_HOME: path.join(PROFILE_DIR, "t3-home"), T3CODE_PORT: ISOLATED_PORT } : {}),
       T3CODE_DISABLE_AUTO_UPDATE: "1", // 自动更新会换掉打过补丁的文件
     });
+    setExecutableUuid(path.join(app, "Contents", "MacOS", plist(app, "CFBundleExecutable")));
     console.log("本机重新签名…");
     execFileSync("codesign", ["--force", "--deep", "--sign", "-", app], { stdio: "pipe" });
     execFileSync("codesign", ["--verify", "--deep", "--strict", app], { stdio: "pipe" });
@@ -299,4 +326,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { patchArchive, patchesFor, replaceOfficial, update };
+module.exports = { patchArchive, patchesFor, replaceOfficial, update, uuidOffsets, setExecutableUuid };

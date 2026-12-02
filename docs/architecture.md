@@ -8,5 +8,6 @@
 - 界面语言跟着 T3：T3 的原文是英文，中文由它的翻译函数在渲染时查表。导航和搜索里的“Extensions / 扩展”靠在这个翻译函数入口补了一处；扩展页和扩展自己按 `<html lang>` 选中文或英文，其他语言显示英文。
 - 依赖 0.1.13 压缩代码里的变量名，T3 一更新就要重新适配（扩展不用改，只改这个仓库）；补丁前会核对原始文件哈希，对不上直接拒绝安装，不会装出一个坏掉的应用。
 - 本机 ad-hoc 签名，没有官方签名和公证，也没有 Hardened Runtime：官方的 entitlements 依赖官方描述文件，ad-hoc 签名带上它们反而启动不了。
+- 主程序换成自己的 Mach-O UUID（由 bundle id 推出，重装、更新都不变）：macOS 的本地网络权限除了签名还看主程序 UUID（[TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)）。实测和官方版同一个 UUID 时，应用里的终端和 agent 连局域网会被静默拦截，也不弹授权框；换成自己的 UUID 后会弹框，之后更新（签名变了、UUID 不变）授权沿用。
 - `--isolated` 副本和官方版注册的是同一个 `t3code://` 链接。两者同时开着时，T3 Connect 等网页登录的回调可能被另一个应用接走，这时先关掉另一个再登录。
 - T3 官方正在做插件系统（实验 PR，尚未合并）。合并后计划把这些扩展迁成官方插件，这个宿主就可以退役。
