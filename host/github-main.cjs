@@ -74,11 +74,11 @@ const t3xGithubMain = (() => {
     return refs;
   }
 
-  /** 返回 { repoId, owner, repo（规范名字）, ref（要装的标签或分支，没有 Release 又没指定时 null）, sha }。 */
-  async function resolve(net, owner, repo, ref) {
-    const bad = (v, re) => typeof v !== "string" || !re.test(v);
-    if (bad(owner, OWNER_RE) || bad(repo, REPO_RE) || (ref !== null && bad(ref, REF_RE))) fail("仓库名或分支、标签名无效");
-    // 仓库页：改过名的跳到新名字，只跟到 github.com 上别的仓库首页
+  const bad = (v, re) => typeof v !== "string" || !re.test(v);
+
+  /** 读仓库页：{ repoId, owner, repo（规范名字）}。改过名的跳到新名字，只跟到 github.com 上别的仓库首页。 */
+  async function page(net, owner, repo) {
+    if (bad(owner, OWNER_RE) || bad(repo, REPO_RE)) fail("仓库名无效");
     let url = `https://github.com/${owner}/${repo}`;
     let r;
     for (let hops = 0; (r = await request(net, url)).location; hops++) {
@@ -86,11 +86,18 @@ const t3xGithubMain = (() => {
       if (hops >= 3 || to.origin !== "https://github.com" || !/^\/[^/]+\/[^/]+$/.test(to.pathname) || to.search) fail(`GitHub 的仓库页跳到了意外的地址：${to.href.slice(0, 200)}`);
       url = to.href;
     }
-    const page = body(r, "GitHub 上找不到这个仓库").toString("utf8");
-    const meta = (k) => new RegExp(`<meta name="octolytics-dimension-repository_${k}" content="([^"]*)"`).exec(page)?.[1] ?? "";
+    const html = body(r, "GitHub 上找不到这个仓库").toString("utf8");
+    const meta = (k) => new RegExp(`<meta name="octolytics-dimension-repository_${k}" content="([^"]*)"`).exec(html)?.[1] ?? "";
     const repoId = Number(meta("id"));
     const [o = "", n = "", ...rest] = meta("nwo").split("/");
     if (!Number.isSafeInteger(repoId) || repoId <= 0 || bad(o, OWNER_RE) || bad(n, REPO_RE) || rest.length) fail("GitHub 的仓库页里没找到仓库信息（页面可能改版了）");
+    return { repoId, owner: o, repo: n };
+  }
+
+  /** 返回 { repoId, owner, repo（规范名字）, ref（要装的标签或分支，没有 Release 又没指定时 null）, sha }。 */
+  async function resolve(net, owner, repo, ref) {
+    if (ref !== null && bad(ref, REF_RE)) fail("仓库名或分支、标签名无效");
+    const { repoId, owner: o, repo: n } = await page(net, owner, repo);
     let tag = null; // 最新 Release 的标签
     if (ref === null) {
       const rel = await request(net, `https://github.com/${o}/${n}/releases/latest`);
@@ -114,7 +121,7 @@ const t3xGithubMain = (() => {
     electron.ipcMain.handle("t3x:github:resolve", guard((owner, repo, ref) => resolve(electron.net, owner, repo, ref ?? null)));
   }
 
-  return { parseRefs, resolve, install };
+  return { parseRefs, page, resolve, install };
 })();
 if (process.versions.electron && process.type === "browser") t3xGithubMain.install(require("electron"), t3xServerMain.guard);
 // @node-only

@@ -277,8 +277,7 @@ module.exports = (test) => {
     electron.ipcMain.handle("desktop:update-get-state", (event, raw) => (t3Calls.push([event, raw]), { status: "disabled" }));
     const state = await handlers.get("desktop:update-get-state")("ev", undefined);
     assert.deepEqual(t3Calls, [["ev", undefined]], "T3 自己的处理先跑");
-    const win = process.platform === "win32"; // Windows 版报不能自动更新
-    assert.deepEqual([state.enabled, state.status, state.currentVersion], [!win, win ? "disabled" : "idle", require("../package.json").version], "返回的是宿主的状态");
+    assert.deepEqual([state.enabled, state.status, state.currentVersion], [true, "idle", require("../package.json").version], "返回的是宿主的状态");
     electron.ipcMain.handle("desktop:update-get-state", () => Promise.reject(new Error("Rejected desktop:update-get-state from a sender that is not the app window.")));
     await assert.rejects(handlers.get("desktop:update-get-state")("ev"), /not the app window/, "T3 不认的发送方到不了宿主");
     const t3Other = () => "t3";

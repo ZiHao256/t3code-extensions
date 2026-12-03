@@ -1,6 +1,6 @@
 "use strict";
-// Windows 版（lib/install-win.cjs）：补丁分到两个 asar、主进程开头的设置；Windows 上报不能自动更新（update-main.cjs）。
-// 安装、签名校验、快捷方式要在 Windows 上对着官方版实跑（node install.cjs install），这里不测。
+// Windows 版（lib/install-win.cjs）：补丁分到两个 asar、主进程开头的设置、自动更新只认下载目录。
+// 安装、签名校验、快捷方式、更新器换目录、静默装官方版要在 Windows 上对着官方版实跑，这里不测。
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -94,14 +94,32 @@ module.exports = (test) => {
     }
   });
 
-  test("Windows 版报不能自动更新：查、下载、安装都不做", async () => {
-    const emitted = [];
-    const reason = "Windows 版暂不支持自动更新";
-    const u = updateMain.createUpdater({ version: "0.8.2", runtime: {}, deps: () => assert.fail("不该用到"), emit: (s) => emitted.push(s), disabled: reason });
-    assert.deepEqual([u.state().enabled, u.state().status, u.state().message], [false, "disabled", reason], "T3 显示成 Updates unavailable 加这句");
-    assert.deepEqual(await u.check(), { checked: false, state: u.state() });
-    assert.equal((await u.download()).accepted, false);
-    assert.equal((await u.install("0.9.0")).accepted, false);
-    assert.deepEqual(emitted, []);
+  test("Windows 自动更新：主进程读官方版的版本号（自己解 asar 头，读完就关）", () => {
+    const dir = tmp("t3x-win-");
+    try {
+      fs.mkdirSync(path.join(dir, "resources"));
+      fakeAsar(path.join(dir, "resources", "app.asar"), { "apps/x.js": "x", "package.json": JSON.stringify({ name: "t3", version: "0.1.13" }) });
+      assert.equal(updateMain.officialVersionWin(dir), null, "没有官方 exe：当没装");
+      fs.writeFileSync(path.join(dir, "T3 Code (Beta).exe"), "");
+      assert.equal(updateMain.officialVersionWin(dir), "0.1.13");
+      fs.writeFileSync(path.join(dir, "resources", "app.asar"), "bad");
+      assert.equal(updateMain.officialVersionWin(dir), null, "读不了当没装");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("Windows 自动更新：更新器和装官方版只认主进程建的下载目录，别的目录不碰", async () => {
+    const win = loadInstallWin();
+    const dir = tmp("t3x-work-");
+    try {
+      fs.writeFileSync(path.join(dir, "official.exe"), "x");
+      await assert.rejects(win.update(dir), /不是自动更新的下载目录/);
+      assert.throws(() => win.official(dir), /不是自动更新的下载目录/);
+      assert.deepEqual(fs.readdirSync(dir), ["official.exe"], "没报到、没动文件");
+      assert.equal(win.CACHE_DIR, updateMain.cacheDir(os.homedir(), "win32"), "和主进程的下载目录在同一个地方");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 };

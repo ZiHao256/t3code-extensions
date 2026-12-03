@@ -63,7 +63,7 @@ node install.cjs install --isolated  # or: separate data, can run alongside the 
 
 The installed app is `~/Applications/T3 Code Extensions.app`. After that, update the host with the update button in T3's sidebar. To have a coding agent install it, or for the install steps, uninstalling and switching from older versions, see [Install and update](docs/install.en.md).
 
-On Windows x64 the commands are the same (run them in PowerShell); then open T3 Code Extensions from the Start menu. The Windows version has no in-app update yet; see [Install and update](docs/install.en.md#windows).
+On Windows x64 the commands are the same (run them in PowerShell); then open T3 Code Extensions from the Start menu. The Windows version has in-app updates from 0.9.1; 0.9.0 needs one manual update, see [Install and update](docs/install.en.md#windows).
 
 The first time the app reaches your local network (for example, a terminal or an agent SSHing into another computer), macOS asks whether to allow it to find devices on your local network. Choose Allow. If you chose Don't Allow, turn on T3 Code Extensions in System Settings → Privacy & Security → Local Network.
 

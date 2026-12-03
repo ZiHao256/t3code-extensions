@@ -325,12 +325,14 @@ if (require.main === module) {
       const win = process.platform === "win32";
       assert(process.platform === "darwin" || (win && process.arch === "x64"), "目前只支持 macOS 和 Windows x64");
       assert(win || process.getuid() !== 0, "请用桌面用户运行，不要 sudo");
-      assert(extra.length === 0 && (command === "install" || (command === "update" && source && !isolated) || (source === undefined && !isolated)), "参数不正确");
-      assert(!win || command !== "update", "Windows 版暂不支持自动更新");
-      const impl = win ? require("./lib/install-win.cjs") : { install, status, uninstall };
+      // update、official 由自动更新调用（host/update-main.cjs），参数是下载目录；official 只有 Windows 有（用官方安装程序升级官方版）
+      assert(extra.length === 0 && (command === "install" || ((command === "update" || command === "official") && source && !isolated) || (source === undefined && !isolated)), "参数不正确");
+      assert(win || command !== "official", "只有 Windows 版用得到");
+      const impl = win ? require("./lib/install-win.cjs") : { install, status, uninstall, update };
       if (command === "install") impl.install(source, isolated);
+      else if (command === "official") impl.official(path.resolve(source));
       else if (command === "update") {
-        update(path.resolve(source)).then(
+        impl.update(path.resolve(source)).then(
           (r) => (process.exitCode = r.ok ? 0 : 1),
           (error) => {
             console.error("错误：", error.message);

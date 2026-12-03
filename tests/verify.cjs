@@ -692,6 +692,7 @@ if (process.platform !== "win32") test("zip 解包：存储和 deflate、外壳�
 require("./server-tests.cjs")(test);
 require("./agent-tests.cjs")(test);
 require("./update-tests.cjs")(test);
+require("./update-diff-tests.cjs")(test);
 require("./tray-tests.cjs")(test);
 require("./popover-tests.cjs")(test);
 require("./tray-platform-tests.cjs")(test);
