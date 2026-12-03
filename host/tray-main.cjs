@@ -1,27 +1,26 @@
 /* T3X_TRAY_MAIN_V1 */
-// 追加到 T3 Electron 主进程（main.cjs）末尾，接在 server-main.cjs 后面（apiVersion 7）：
-//   菜单栏（host.tray）：每个扩展最多一个图标，内容由窗口里的宿主按扩展交来（扩展 id 由宿主填）。
+// 追加到 T3 Electron 主进程（main.cjs）末尾，接在 tray-platform.cjs 后面（apiVersion 7，9 起也支持 Windows 的通知区域）：
+//   菜单栏（host.tray）：每个扩展最多一个图标，内容由窗口里的宿主按扩展交来（扩展 id 由宿主填，图标已按平台画好，见 tray-icon.js）。
 //     两种点开方式：原生菜单（items），或者弹出小窗（popover）：窗口里的宿主用 window.open 开一个 about:blank 小窗，
-//     这里把它做成不抢焦点的 macOS 面板，点图标时摆到图标下面，失焦收起；内容由扩展用 React portal 画进去（tray.js）。
-//     窗口关掉、重载或崩溃时它的图标和小窗一起去掉。
+//     这里把它做成置顶的无边框小窗（macOS 上是不抢焦点的面板），点图标时摆到图标旁边，失焦收起；内容由扩展用 React portal 画进去（tray.js）。
+//     窗口关掉、重载或崩溃时它的图标和小窗一起去掉。平台差异（小窗样式、摆放、图标区域的深浅色）在 tray-platform.cjs。
 //   会话最新回复（host.agent.replies）：只读打开 T3 自己的 statev2.sqlite，取每个会话最后一条说完的 agent 回复。
 const t3xTrayMain = (() => {
   const fs = require("node:fs");
   const path = require("node:path");
   const os = require("node:os");
   const crypto = require("node:crypto");
+  const P = typeof t3xTrayPlatform === "object" ? t3xTrayPlatform : require("./tray-platform.cjs"); // 主进程里拼在前面；Node 测试里单独加载
   const ID_RE = /^[a-z0-9][a-z0-9.-]{1,63}$/;
   const ITEM_ID_RE = /^[\w.:-]{1,128}$/;
   // 小窗的 frame 名：t3x-tray:<扩展 id>:<主进程发的一次性开窗口令>。同一窗口里的 iframe 也能 window.open，只认得口令的宿主能开
   const POPOVER_FRAME_RE = /^t3x-tray:([a-z0-9][a-z0-9.-]{1,63}):([A-Za-z0-9_-]{24})$/;
   const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const PNG_PREFIX = "data:image/png;base64,";
-  // Linux 托盘不能只靠 title 显示；没有图标时用可见的 T。
-  const FALLBACK_ICON = PNG_PREFIX + "iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAAAjElEQVR4nO3U0Q3AIAgEUOfqbF25M7QLKJHjjtCWS/g0vJjTMb6S87hua0og0nAoRAJjYcIoNiQEU2PcqFKgLMwWanWIFTeqFMi6VjVoimqQBUJfCLJ4C9WgBjXodyAUxQS5fuoGoSgWaIopCfKiGCATE+kTrTevAGWgXBglDIYoUBQMA0aHILgUREYe3ONM45yN+KEAAAAASUVORK5CYII=";
   const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
-  // 图标按 2x 显示：宽 512、高 64 像素是 256×32 点，够画“图标 + 状态标签”
+  // macOS 上图标按 2x 显示：宽 512、高 64 像素是 256×32 点，够画“图标 + 状态标签”
   const LIMIT = { items: 60, title: 40, tooltip: 1000, label: 120, detail: 120, icon: 64 << 10, iconW: 512, iconH: 64 };
-  const POPOVER = { minW: 240, maxW: 560, minH: 60, maxH: 760, gap: 6, reopenMs: 300 };
+  const POPOVER = { minW: 240, maxW: 560, minH: 60, maxH: 760, reopenMs: 300 };
   const fail = (msg) => {
     throw new Error(`t3x: ${msg}`);
   };
@@ -92,38 +91,20 @@ const t3xTrayMain = (() => {
     ]);
   }
 
-  /** 弹出小窗：无边框、透明、不抢焦点的面板（type: panel），不进 Dock / 窗口列表，不能拖动、缩放。 */
-  const popoverOptions = (size) => ({
-    ...size,
-    show: false,
-    frame: false,
-    transparent: true,
-    backgroundColor: "#00000000",
-    ...(process.platform === "darwin" ? { type: "panel" } : {}),
-    hasShadow: true,
-    resizable: false,
-    movable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    skipTaskbar: true,
-    alwaysOnTop: true,
-  });
-
   /**
-   * 每个窗口、每个扩展一个图标。图标当 2x 图用：36×36 像素显示成 18 点；template 时按模板图跟着菜单栏的深浅色。
+   * 每个窗口、每个扩展一个图标。macOS 上图标当 2x 图用：36×36 像素显示成 18 点；template 时按模板图跟着菜单栏的深浅色。
+   * Windows 上窗口里的宿主已经按缩放画成 16 像素 × 缩放的方块，当 1x 图用（Electron 拿 1x 的图做托盘图标）。
    * 带 popover 的图标：点一下开关小窗，右键（有 items 时）弹原生菜单；不带的点开就是原生菜单。
    */
-  function createTrays(electron, distrust) {
+  function createTrays(electron, distrust, platform = process.platform) {
     const trays = new Map(); // `${窗口 id}:${扩展 id}` -> { tray, icon, template, menu, size, popover, hiddenAt, sender, id, openToken, expect }
     const watched = new Set(); // 已经挂了清理监听的窗口 id
     const image = (icon, template) => {
-      if (!icon && process.platform !== "darwin") icon = FALLBACK_ICON;
       const img = electron.nativeImage.createEmpty();
       if (!icon) return img;
-      img.addRepresentation({ scaleFactor: 2, dataURL: icon });
+      img.addRepresentation({ scaleFactor: platform === "darwin" ? 2 : 1, dataURL: icon });
       if (img.isEmpty()) fail("icon 解不出图片");
-      img.setTemplateImage?.(template);
+      img.setTemplateImage(template);
       return img;
     };
     // 小窗只由这里销毁（destroy 不触发 close）；用户关它（比如 Cmd+W）只是收起，见 attach
@@ -180,27 +161,18 @@ const t3xTrayMain = (() => {
       t.hiddenAt = Date.now();
       notify(t, false);
     };
-    // 摆在图标正下方，左右不出屏幕
-    const place = (t) => {
+    // 摆在图标旁边、往屏幕里面开。Windows 上图标收在溢出区里时拿不到位置（全是 0）：打开时摆在鼠标旁边，开着时改大小不跟着鼠标跑
+    const place = (t, opening) => {
       const b = t.tray.getBounds();
-      if (!b || (b.width === 0 && b.height === 0)) {
-        const pt = electron.screen.getCursorScreenPoint?.() ?? { x: 0, y: 0 };
-        const wa = (electron.screen.getDisplayNearestPoint?.(pt) ?? electron.screen.getPrimaryDisplay?.()).workArea;
-        const width = Math.min(t.size.width, wa.width - POPOVER.gap * 2);
-        const height = Math.min(t.size.height, wa.height - POPOVER.gap * 2);
-        const x = clamp(Math.round(pt.x - width / 2), wa.x + POPOVER.gap, wa.x + wa.width - width - POPOVER.gap);
-        const y = clamp(Math.round(pt.y + POPOVER.gap), wa.y + POPOVER.gap, wa.y + wa.height - height - POPOVER.gap);
-        t.popover.setBounds({ x, y, width, height });
-        return;
-      }
-      const wa = electron.screen.getDisplayMatching(b).workArea;
-      const { width, height } = t.size;
-      const x = clamp(Math.round(b.x + b.width / 2 - width / 2), wa.x + POPOVER.gap, wa.x + wa.width - width - POPOVER.gap);
-      t.popover.setBounds({ x, y: Math.round(b.y + b.height + POPOVER.gap), width, height });
+      if (b.width && b.height) t.anchor = b;
+      else if (opening || !t.anchor) t.anchor = { ...electron.screen.getCursorScreenPoint(), width: 0, height: 0 };
+      const a = t.anchor;
+      const display = electron.screen.getDisplayNearestPoint({ x: Math.round(a.x + a.width / 2), y: Math.round(a.y + a.height / 2) });
+      t.popover.setBounds(P.placePopover(a, t.size, display));
     };
     const show = (t) => {
       if (!t.popover || t.popover.isDestroyed()) return;
-      place(t);
+      place(t, true);
       t.popover.show();
       t.popover.focus();
       notify(t, true);
@@ -224,7 +196,12 @@ const t3xTrayMain = (() => {
       if (!t) {
         t = { tray: new electron.Tray(img), icon: s.icon, template: s.template, menu: null, size: null, popover: null, hiddenAt: 0, sender, id, openToken: null, expect: null };
         trays.set(key, t);
-        t.tray.on("click", () => toggle(key));
+        // Windows 上 setContextMenu 的菜单只在右键弹：只有菜单的图标左键也弹（macOS 左键本来就弹）
+        t.tray.on("click", () => {
+          const cur = trays.get(key);
+          if (platform !== "darwin" && cur && !cur.size && cur.menu) cur.tray.popUpContextMenu(cur.menu);
+          else toggle(key);
+        });
         t.tray.on("right-click", () => {
           const cur = trays.get(key);
           if (cur?.size && cur.menu) cur.tray.popUpContextMenu(cur.menu);
@@ -233,7 +210,7 @@ const t3xTrayMain = (() => {
         t.tray.setImage(img);
         Object.assign(t, { icon: s.icon, template: s.template });
       }
-      t.tray.setTitle?.(s.title);
+      t.tray.setTitle(s.title);
       t.tray.setToolTip(s.tooltip);
       t.menu = s.items.length ? electron.Menu.buildFromTemplate(menuTemplate(s.items, (itemId) => select(sender, id, itemId))) : null;
       t.size = s.popover;
@@ -263,9 +240,10 @@ const t3xTrayMain = (() => {
     function attach(t, win) {
       if (trays.get(`${t.sender.id}:${t.id}`) !== t || !t.size || (t.popover && !t.popover.isDestroyed())) return win.destroy();
       t.popover = win;
-      // 不带 skipTransformProcessType 时 Electron 会 app.dock.hide()：T3 变成没有 Dock 图标、没有菜单栏的后台 App
-      if (process.platform === "darwin") win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
-      else { try { win.setVisibleOnAllWorkspaces?.(true); } catch {} }
+      // 不带 skipTransformProcessType 时 Electron 会 app.dock.hide()：T3 变成没有 Dock 图标、没有菜单栏的后台 App（只有 macOS 有多个桌面这回事）
+      if (platform === "darwin") win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+      // 关着时也照常排版、绘制：扩展按内容调的大小在打开前就生效，打开时不先显示旧大小、旧画面再跳（Windows 上小窗从任务栏往上开，改高度时上沿会动）
+      win.webContents.setBackgroundThrottling(false);
       win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       win.webContents.on("will-navigate", (event) => event.preventDefault());
       win.on("blur", () => hide(t));
@@ -318,7 +296,7 @@ const t3xTrayMain = (() => {
         if (!hit?.t.size || !hit.t.openToken || hit.token !== hit.t.openToken) return { action: "deny" };
         hit.t.openToken = null;
         hit.t.expect = hit.token;
-        return { action: "allow", overrideBrowserWindowOptions: popoverOptions(hit.t.size) };
+        return { action: "allow", overrideBrowserWindowOptions: P.popoverOptions(hit.t.size, platform) };
       };
       wc.setWindowOpenHandler = (fn) => {
         theirs = fn;
@@ -386,11 +364,16 @@ const t3xTrayMain = (() => {
   function install(electron, server) {
     const stateDir = path.dirname(server.serverDir(process.env, os.homedir(), !electron.app.isPackaged));
     const trays = createTrays(electron, server.distrust);
+    const env = P.envChannel(electron, process.platform);
+    // Windows：Chromium 每次显示透明窗口都播 200ms 的缩放淡入，复开时先露出上次的画面再从 0 淡入，看着像闪一下。
+    // BrowserWindow 没有逐窗开关；这个进程级开关在播动画时现读，只管 Chromium 自己画的窗口动画（T3 的主窗口不透明，不播这段）
+    if (process.platform === "win32") electron.app.commandLine.appendSwitch("wm-window-animations-disabled");
     // 托盘要知道是哪个窗口发来的（点击时回给它、窗口关了一起清）：自己核对来源，不用 guard
     const own = (fn) => (event, ...args) => {
       if (!server.trusted(event)) fail("只接受主窗口的请求");
       return fn(event.sender, ...args);
     };
+    electron.ipcMain.handle("t3x:tray:env", own((sender) => env(sender)));
     electron.ipcMain.handle("t3x:tray:set", own((sender, id, spec) => trays.set(sender, id, spec)));
     electron.ipcMain.handle("t3x:tray:clear", own((sender, id) => trays.clear(sender, id)));
     electron.ipcMain.handle("t3x:tray:resize", own((sender, id, size) => trays.resize(sender, id, size)));

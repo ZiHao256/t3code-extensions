@@ -24,8 +24,8 @@ test("plugin.json 校验", () => {
   const ok = { id: "demo", apiVersion: 1, name: "Demo", version: "1.0.0", entries: { web: "web.js" } };
   assert.deepEqual(pure.t3xCheckManifest(ok, { "web.js": "" }).web, ["web.js"]);
   assert.throws(() => pure.t3xCheckManifest({ ...ok, id: "Bad Id" }), /id/);
-  for (const apiVersion of [0, 9, 2.5, "2"]) assert.throws(() => pure.t3xCheckManifest({ ...ok, apiVersion }), /apiVersion/, String(apiVersion));
-  for (const apiVersion of [2, 3, 4, 5, 6, 7, 8]) pure.t3xCheckManifest({ ...ok, apiVersion }, { "web.js": "" }); // 2 加了 Input / Select、openSettings、contextMenu；3 加了 dom、confirm；4 加了后台扩展；5 加了 agent、outputs；6 加了 server.call、t3x.handle / lang；7 加了 tray、agent.replies；8 加了 t3、system
+  for (const apiVersion of [0, 10, 2.5, "2"]) assert.throws(() => pure.t3xCheckManifest({ ...ok, apiVersion }), /apiVersion/, String(apiVersion));
+  for (const apiVersion of [2, 3, 4, 5, 6, 7, 8, 9]) pure.t3xCheckManifest({ ...ok, apiVersion }, { "web.js": "" }); // 2 加了 Input / Select、openSettings、contextMenu；3 加了 dom、confirm；4 加了后台扩展；5 加了 agent、outputs；6 加了 server.call、t3x.handle / lang；7 加了 tray、agent.replies；8 加了 t3、system；9 加了 tray 的 status、按平台画图标
   // agent 权限只有 apiVersion 5 起的宿主认识：旧版本声明了也拒绝，免得旧宿主装上后没有 host.agent
   assert.throws(() => pure.t3xCheckManifest({ ...ok, apiVersion: 4, permissions: ["ui", "agent"] }, { "web.js": "" }), /apiVersion 5/);
   pure.t3xCheckManifest({ ...ok, apiVersion: 5, permissions: ["ui", "agent"] }, { "web.js": "" });
@@ -197,8 +197,10 @@ test("主程序换成自己的 Mach-O UUID：只改 LC_UUID 的 16 字节，值�
     fs.writeFileSync(exe, macho);
     assert.throws(() => setExecutableUuid(exe), /LC_UUID 格式不对/);
     assert(fs.readFileSync(exe).equals(macho), "格式不对时不能写");
-    fs.writeFileSync(exe, fs.readFileSync(process.execPath)); // 真的 Mach-O 也能认
-    if (process.platform === "darwin") setExecutableUuid(exe);
+    if (process.platform === "darwin") {
+      fs.writeFileSync(exe, fs.readFileSync(process.execPath)); // 真的 Mach-O 也能认
+      setExecutableUuid(exe);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -209,11 +211,11 @@ const ADDED_SLOTS = {
   t3xBadge: "badge", t3xSkeleton: "skeleton", t3xAlertAction: "alert-action", t3xEmpty: "empty",
   t3xEmptyHeader: "empty-header", t3xEmptyTitle: "empty-title", t3xEmptyDescription: "empty-description", t3xEmptyContent: "empty-content",
 };
-const official = process.argv[2] ?? (process.platform === "darwin" ? "/Applications/T3 Code (Beta).app" : "/opt/T3 Code (Beta)");
-const asarFile = official.endsWith(".app") ? path.join(official, "Contents", "Resources", "app.asar") : path.join(official, "resources", "app.asar");
+const official = process.argv[2] ?? "/Applications/T3 Code (Beta).app";
+const asarFile = path.join(official, "Contents", "Resources", "app.asar");
 const { T3_VERSION } = require("../lib/patch.cjs");
 const officialVersion = fs.existsSync(asarFile)
-  ? !official.endsWith(".app") ? JSON.parse(readAsar(asarFile).read("package.json")).version : require("node:child_process").execFileSync("plutil", ["-extract", "CFBundleShortVersionString", "raw", path.join(official, "Contents", "Info.plist")], { encoding: "utf8" }).trim()
+  ? require("node:child_process").execFileSync("plutil", ["-extract", "CFBundleShortVersionString", "raw", path.join(official, "Contents", "Info.plist")], { encoding: "utf8" }).trim()
   : null;
 if (officialVersion === T3_VERSION) {
   test(`补丁打到官方 ${T3_VERSION}，asar 写出后能读回`, () => {
@@ -546,8 +548,10 @@ test("GitHub 来源：ref 限制、仓库 ID、限流提示（模拟网络）", 
     ok: status < 400, status, url: "", headers: new Headers(headers),
     body: new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(typeof body === "string" ? body : JSON.stringify(body))); c.close(); } }),
   });
+  const seen = [];
   const fetch = async (u, opt) => {
     const url = String(u);
+    seen.push(url);
     if (fail) return resp(fail.status, {}, fail.headers);
     if (/\/repos\/ow\/re$/i.test(url)) return resp(200, { id: repoId, full_name: "Ow/Re" });
     if (url.endsWith("/releases/latest")) return resp(404, {});
@@ -556,9 +560,12 @@ test("GitHub 来源：ref 限制、仓库 ID、限流提示（模拟网络）", 
     if (url.endsWith("web.js")) return resp(200, "1");
     throw new TypeError("offline");
   };
-  const ctx = vm.createContext({ fetch, Headers, ReadableStream, TextDecoder, TextEncoder, URL, Date, crypto, console });
-  vm.runInContext(`${src}\nthis.api = { resolveGithub, fetchGithubExtension, checkGithubUpdate, sourceKey };`, ctx);
-  const { api } = ctx;
+  const load = (serverBridge) => {
+    const ctx = vm.createContext({ fetch, Headers, ReadableStream, TextDecoder, TextEncoder, URL, Date, crypto, console, serverBridge });
+    vm.runInContext(`${src}\nthis.api = { resolveGithub, fetchGithubExtension, checkGithubUpdate, sourceKey };`, ctx);
+    return ctx.api;
+  };
+  const api = load(null); // 浏览器里打开的 T3：没有主进程，走 API
   const t = { owner: "ow", repo: "re", ref: null, path: "" };
   const item = await api.fetchGithubExtension(t);
   assert.equal(item.source.repoId, 7);
@@ -568,12 +575,31 @@ test("GitHub 来源：ref 限制、仓库 ID、限流提示（模拟网络）", 
   assert.equal(await api.checkGithubUpdate(item.source), null);
   await assert.rejects(api.checkGithubUpdate({ ...item.source, repoId: undefined }), /没有记录仓库身份/);
   repoId = 8;
+  const before = seen.length;
   await assert.rejects(api.checkGithubUpdate(item.source), /不是原来那个仓库/);
+  assert.equal(seen.length - before, 1, "仓库 ID 不符：查完仓库信息就停");
   assert.equal(api.sourceKey({ kind: "zip", file: "a.zip" }), null);
   fail = { status: 403, headers: { "x-ratelimit-remaining": "15", "retry-after": "90" } };
   await assert.rejects(api.resolveGithub(t), /约 2 分钟后恢复/);
   fail = { status: 403, headers: { "x-ratelimit-remaining": "15" } };
   await assert.rejects(api.resolveGithub(t), /拒绝/);
+
+  // 桌面版：仓库和提交交给主进程（github-main.cjs），API 一次都不调；仓库 ID、规范名字、提交号照样核对
+  const calls = [];
+  let reply = { repoId: 7, owner: "Ow", repo: "Re", ref: null, sha: "b".repeat(40) };
+  const desk = load({ github: { resolve: async (...args) => (calls.push(args), typeof reply === "function" ? reply() : reply) } });
+  fail = { status: 403, headers: { "x-ratelimit-remaining": "0" } }; // API 的次数用光了也不影响
+  assert.deepEqual({ ...(await desk.resolveGithub({ ...t, repoId: 7 })) }, { sha: "b".repeat(40), ref: "默认分支", repoId: 7, owner: "Ow", repo: "Re" });
+  await desk.resolveGithub({ ...t, ref: "v1.0.0" });
+  assert.deepEqual(calls.map((c) => [...c]), [["ow", "re", null], ["ow", "re", "v1.0.0"]]);
+  await assert.rejects(desk.resolveGithub({ ...t, repoId: 8 }), /不是原来那个仓库/);
+  await assert.rejects(desk.resolveGithub({ ...t, ref: "main~1" }), /不带 \//);
+  for (const bad of [{ ...reply, sha: "x" }, { ...reply, repoId: "7" }, { ...reply, owner: "a/b" }]) {
+    reply = bad;
+    await assert.rejects(desk.resolveGithub(t), /没有返回有效/, JSON.stringify(bad));
+  }
+  reply = () => Promise.reject(new Error("Error invoking remote method 't3x:github:resolve': Error: t3x: GitHub 上找不到这个仓库"));
+  await assert.rejects(desk.resolveGithub(t), /^Error: GitHub 上找不到这个仓库$/, "去掉 IPC 前缀");
 });
 
 test("确认框是异步的：标题不被换行拆坏，确认期间扩展被换掉就作废", async () => {
@@ -633,7 +659,8 @@ test("host.dom：只认主输入框和它的模型选择器，不认 side chat",
   assert.equal(dom.composer(), null);
 });
 
-test("zip 解包：存储和 deflate、外壳目录、大小上限", async () => {
+// 用系统的 zip 命令做测试包，Windows 上没有
+if (process.platform !== "win32") test("zip 解包：存储和 deflate、外壳目录、大小上限", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "t3x-zip-"));
   try {
     const ext = path.join(dir, "my-ext");
@@ -662,13 +689,16 @@ test("zip 解包：存储和 deflate、外壳目录、大小上限", async () =>
   }
 });
 
-require("./server-tests.cjs")((name, fn) => test(name, require("./platform-module.cjs").socketFixtures(fn)));
+require("./server-tests.cjs")(test);
 require("./agent-tests.cjs")(test);
 require("./update-tests.cjs")(test);
-require("./linux-tests.cjs")(test);
+require("./update-diff-tests.cjs")(test);
 require("./tray-tests.cjs")(test);
 require("./popover-tests.cjs")(test);
+require("./tray-platform-tests.cjs")(test);
 require("./internals-tests.cjs")(test);
+require("./win-tests.cjs")(test);
+require("./github-tests.cjs")(test);
 
 // 某个测试的 Promise 永远不结束时事件循环会排空，进程照样以 0 退出：没跑完就算失败
 process.on("exit", (code) => {

@@ -10,8 +10,9 @@ const L = (zh, en) => (isZh() ? zh : en);
 // 6：host.server.call ↔ t3x.handle（扩展自己的窗口和后台互相调用）和 t3x.lang()。
 // 7：host.tray（macOS 菜单栏图标和菜单，要声明 permissions: ["tray"]）和 host.agent.replies（会话最新回复）。
 // 8：host.t3（直接读 T3 自己的 atom，要声明 permissions: ["t3-internals"]）和 host.system（系统通知、剪贴板、打开链接，要声明 permissions: ["system"]）。
+// 9：host.tray 也支持 Windows（任务栏通知区域），图标由宿主按平台画：icon 可以给 { onDark, onLight }，加了 status（状态点和状态文字）和 host.tray.features。
 // 旧 apiVersion 的扩展照常能用；用到新接口的扩展声明新值，旧宿主会拒绝安装，而不是装上后出错。
-const API_VERSION = 8;
+const API_VERSION = 9;
 const SERVER_API_VERSION = 4;
 const AGENT_API_VERSION = 5;
 const TRAY_API_VERSION = 7;

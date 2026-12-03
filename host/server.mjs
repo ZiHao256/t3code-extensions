@@ -220,7 +220,8 @@ export function t3xCreateServerHost({ dir, log = console, importModule = (href) 
   // 另一个后台还在用这个 socket（T3 重启后台的空档、多起了一个后台）就不抢，过一会儿再看，它退了再接手。
   // 同名的不是 socket（文件、符号链接）不删也不用。
   async function listen() {
-    const { fs, path, net } = await builtins();
+    const { fs, path, net, crypto } = await builtins();
+    if (process.platform === "win32") return listenPipe(fs, path, net, crypto);
     const sock = path.join(dir, "rpc.sock");
     const st = await fs.lstat(sock).catch((error) => (error.code === "ENOENT" ? null : Promise.reject(error)));
     if (st && !st.isSocket()) throw new Error(`${sock} 不是 socket，不删也不用`);
@@ -240,6 +241,43 @@ export function t3xCreateServerHost({ dir, log = console, importModule = (href) 
     server.on("error", (error) => log.error("[t3x] 后台调用通道出错", error));
     server.unref();
   }
+
+  // Windows 的 Node 只能用 named pipe：名字随机，和本进程的 pid 一起写进 rpc.pipe 给主进程读（server-main.cjs 的 rpcPath）。
+  // pipe 名字谁都列得出来，后台退了以后别的用户就能开同名的：主进程只连 pid 还活着的（活着时默认 DACL 不让别的用户开同名实例）。
+  // 和 Unix 一样：另一个后台还活着就不抢，过一会儿再看，它退了再接手。
+  async function listenPipe(fs, path, net, crypto) {
+    const file = path.join(dir, "rpc.pipe");
+    const other = await fs.readFile(file, "utf8").then(JSON.parse).catch(() => null); // 没有、读不了、内容坏了都当没人占着
+    if (Number.isSafeInteger(other?.pid) && other.pid > 0 && other.pid !== process.pid && pidAlive(other.pid)) {
+      setTimeout(() => listen().catch((e) => log.error("[t3x] 开不了后台调用通道", e)), rpcRetryMs).unref?.();
+      return;
+    }
+    const name = `\\\\.\\pipe\\t3x-${crypto.randomUUID()}`;
+    const server = net.createServer(serve);
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(name, resolve);
+    });
+    try {
+      const tmp = `${file}.${process.pid}.tmp`;
+      await fs.writeFile(tmp, JSON.stringify({ name, pid: process.pid }), { mode: 0o600 });
+      await fs.rename(tmp, file);
+    } catch (error) {
+      server.close(); // 没写出去就没人会连，别留着
+      throw error;
+    }
+    server.on("error", (error) => log.error("[t3x] 后台调用通道出错", error));
+    server.unref();
+  }
+
+  const pidAlive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false; // 不存在，或者是别的用户的进程
+    }
+  };
 
   /** T3 后台启动时开始（补丁里调用；hasSource 也会兜底调用），之后盯着目录变化。先开监视再首次加载：加载期间窗口改了索引也不会漏。 */
   function start() {
