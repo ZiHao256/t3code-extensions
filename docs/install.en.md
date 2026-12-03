@@ -2,7 +2,7 @@
 
 # Install and update
 
-Requirements: `/Applications/T3 Code (Beta).app` is the official 0.1.13 (for other versions see [the table in the README](../README.en.md#quick-start)), and Node.js 22 or later. For Windows, see [the end of this page](#windows).
+Requirements: `/Applications/T3 Code (Beta).app` is the official 0.1.13 (for other versions see [the table in the README](../README.en.md#quick-start)), and Node.js 22 or later. For Windows and Linux, see the end of this page ([Windows](#windows), [Linux](#linux)).
 
 ## Install with an agent
 
@@ -65,3 +65,23 @@ Differences from the macOS version:
 - In-app updates (from 0.9.1) use T3's update button too. If the new release targets a T3 version other than the official app's, that version's official installer is needed: it's downloaded the same differential way (about 282 MB from 0.1.12 to 0.1.13, 395 MB in full), and when you confirm the install its official signature is checked and it upgrades the official app silently in the background before the reinstall. It won't upgrade while the official T3 is running (you're asked to quit it), and if the official app is newer than the release targets, the update can't be done automatically. Downloads and the log (`update.log`) are in `%USERPROFILE%\AppData\Local\t3code-extensions`;
 - 0.9.0 has no in-app update, so update it by hand once: quit the app, run `git pull` in the repository, then `node install.cjs uninstall` and `install` again (add `--isolated` again if you used it; uninstalling keeps your data);
 - When T3's settings run the backend in WSL, background extensions don't load (extensions in the window still work).
+
+## Linux
+
+x64 and arm64, on X11 or Wayland. You need the official T3 Code (Beta) 0.1.13: if the official deb installed it in `/opt/T3 Code (Beta)`, that is used; otherwise pass the official `.deb`, `.AppImage` or an unpacked folder as the last argument to `install` (it must match your architecture; an AppImage is unpacked with its own `--appimage-extract`, so FUSE isn't needed). Run as your desktop user, without sudo in front:
+
+```sh
+node install.cjs install                                                   # uses the official app in /opt; shares ~/.t3 with it, the two can't run at the same time
+node install.cjs install --isolated ~/Downloads/T3-Code-x86_64.AppImage   # separate data (~/.config/t3-extensions-profile) and port 3775, can run alongside the official app
+node install.cjs status
+node install.cjs uninstall           # quit the app first
+```
+
+The installed app is in `~/.local/share/t3code-extensions`, with T3 Code Extensions in the applications menu (the folders follow the XDG environment variables). What install does: copies the official app → checks it is the official 0.1.13 for your architecture → patches `app.asar` (checking the original hashes and the syntax, as on macOS). The official Linux packages have no signature that can be checked locally: a `.deb` or `.AppImage` is checked against the official SHA-256 recorded in this repository, and is neither unpacked nor run if it doesn't match; an unpacked folder can only be checked by its version, architecture and the original hashes of the patched files.
+
+Sandbox: from Ubuntu 23.10, ordinary programs can't create user namespaces by default, and Chromium's sandbox needs them. The official deb installs an AppArmor profile that allows this for the program in `/opt`, but the copy lives elsewhere, so `install` uses sudo (asking for your password) to add the same kind of profile, `/etc/apparmor.d/t3code-extensions-<user ID>`, which only covers this installation's program. It isn't added if anyone else can modify a folder on the path to the installation, since they could put their own program at that path. If it can't be added (no password given, no sudo rights), or it is no longer loaded in the kernel (for example after someone unloaded it by hand), the app can only start with the sandbox off, and `status` says so; run `install` again to retry. `uninstall` uses sudo to remove the profile before removing the app; if that fails, nothing is uninstalled and you can run it again.
+
+Differences from the macOS version:
+- Menu bar icons sit in the desktop's tray (GNOME needs the AppIndicator extension); the host can't tell where the icon is, so popovers open next to the pointer;
+- In-app updates use T3's update button too. If the new release targets a T3 version other than the official app in `/opt` (or there is no deb install), that version's official AppImage is needed (about 250 MB; the official packages have no block map, so it's a full download). It is checked against the sha512 the official release publishes and the app is rebuilt from it. The official app in `/opt` is left alone; update it with apt. Downloads and the log (`update.log`) are in `~/.cache/t3code-extensions`;
+- On every start, T3 registers the `t3code://` link (used for web sign-in callbacks and more) to itself, so whichever of the copy and the official app started last gets it. Uninstalling removes the registration if it points at the copy; the official app registers itself again the next time it starts.

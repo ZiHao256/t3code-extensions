@@ -9,6 +9,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const ROOT = path.join(__dirname, "..");
+// Linux 上自动更新的缓存目录按 XDG_CACHE_HOME 算：测试里一律按传进去的 home 算，要用它的测试自己设
+delete process.env.XDG_CACHE_HOME;
 const pure = require("../host/pure.js");
 const { registry, runtime, readExtension, EXAMPLES, MARKER } = require("../lib/build.cjs");
 const { readAsar, findOne, sha256 } = require("../lib/asar.cjs");
@@ -211,12 +213,16 @@ const ADDED_SLOTS = {
   t3xBadge: "badge", t3xSkeleton: "skeleton", t3xAlertAction: "alert-action", t3xEmpty: "empty",
   t3xEmptyHeader: "empty-header", t3xEmptyTitle: "empty-title", t3xEmptyDescription: "empty-description", t3xEmptyContent: "empty-content",
 };
-const official = process.argv[2] ?? "/Applications/T3 Code (Beta).app";
-const asarFile = path.join(official, "Contents", "Resources", "app.asar");
+const official = process.argv[2] ?? (process.platform === "linux" ? "/opt/T3 Code (Beta)" : "/Applications/T3 Code (Beta).app");
+// Linux（官方 deb 装的目录、解开的 AppImage）：resources/app.asar，版本读里面的 package.json
+const bundle = official.endsWith(".app");
+const asarFile = bundle ? path.join(official, "Contents", "Resources", "app.asar") : path.join(official, "resources", "app.asar");
 const { T3_VERSION } = require("../lib/patch.cjs");
-const officialVersion = fs.existsSync(asarFile)
-  ? require("node:child_process").execFileSync("plutil", ["-extract", "CFBundleShortVersionString", "raw", path.join(official, "Contents", "Info.plist")], { encoding: "utf8" }).trim()
-  : null;
+const officialVersion = !fs.existsSync(asarFile)
+  ? null
+  : bundle
+    ? require("node:child_process").execFileSync("plutil", ["-extract", "CFBundleShortVersionString", "raw", path.join(official, "Contents", "Info.plist")], { encoding: "utf8" }).trim()
+    : JSON.parse(readAsar(asarFile).read("package.json")).version;
 if (officialVersion === T3_VERSION) {
   test(`补丁打到官方 ${T3_VERSION}，asar 写出后能读回`, () => {
     const { patchArchive, patchesFor } = require("../install.cjs");
@@ -659,8 +665,10 @@ test("host.dom：只认主输入框和它的模型选择器，不认 side chat",
   assert.equal(dom.composer(), null);
 });
 
-// 用系统的 zip 命令做测试包，Windows 上没有
-if (process.platform !== "win32") test("zip 解包：存储和 deflate、外壳目录、大小上限", async () => {
+// 用系统的 zip 命令做测试包：Windows 上没有，有的 Linux 也没装
+const hasZip = process.platform !== "win32" && require("node:child_process").spawnSync("zip", ["-v"], { stdio: "ignore" }).status === 0;
+if (!hasZip) console.log("- 跳过 zip 解包测试：没有 zip 命令");
+if (hasZip) test("zip 解包：存储和 deflate、外壳目录、大小上限", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "t3x-zip-"));
   try {
     const ext = path.join(dir, "my-ext");
@@ -698,6 +706,7 @@ require("./popover-tests.cjs")(test);
 require("./tray-platform-tests.cjs")(test);
 require("./internals-tests.cjs")(test);
 require("./win-tests.cjs")(test);
+require("./linux-tests.cjs")(test);
 require("./github-tests.cjs")(test);
 
 // 某个测试的 Promise 永远不结束时事件循环会排空，进程照样以 0 退出：没跑完就算失败

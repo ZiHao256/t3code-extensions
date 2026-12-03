@@ -178,6 +178,58 @@ module.exports = (test) => {
     }
   });
 
+  test("自动更新（主进程）：Linux 下 AppImage，按架构选官方清单和文件名、按 sha512 核对；官方没有分块索引，不试差量", async () => {
+    const dir = tmp("t3x-diff-");
+    const saved = process.env.XDG_CACHE_HOME;
+    try {
+      const home = path.join(dir, "home");
+      process.env.XDG_CACHE_HOME = path.join(dir, "xdg");
+      const root = updateMain.cacheDir(home, "linux");
+      assert.equal(root, path.join(dir, "xdg", "t3code-extensions"));
+      fs.mkdirSync(root, { recursive: true });
+      fs.writeFileSync(path.join(root, "T3-Code-0.1.12-arm64.AppImage"), "old"); // 旧版：不拿它做差量，留下新的后删掉
+      const tgz = sourceTarball(dir, { version: "0.6.0", t3Version: "0.1.13" });
+      const arm = Buffer.from("appimage-arm64");
+      const x64 = Buffer.from("appimage-x64");
+      const files = {
+        [SOURCE]: tgz,
+        [`${DL}/v0.1.13/latest-linux-arm64.yml`]: Buffer.from(yml("T3-Code-arm64.AppImage", arm)),
+        [`${DL}/v0.1.13/T3-Code-arm64.AppImage`]: arm,
+        [`${DL}/v0.1.13/latest-linux.yml`]: Buffer.from(yml("T3-Code-x86_64.AppImage", x64)),
+        [`${DL}/v0.1.13/T3-Code-x86_64.AppImage`]: x64,
+      };
+      const deps = { home, arch: "arm64", platform: "linux", official: null, progress() {} };
+      let fetch = server(files);
+      const p = await updateMain.prepare(REL, { ...deps, fetch });
+      assert(fs.readFileSync(path.join(p.work, "official.AppImage")).equals(arm));
+      assert.deepEqual(fetch.seen, [SOURCE, `${DL}/v0.1.13/latest-linux-arm64.yml`, `${DL}/v0.1.13/T3-Code-arm64.AppImage`], "官方文件名不带版本；不要分块索引");
+      assert.deepEqual(fs.readdirSync(root).filter((n) => n.startsWith("T3-Code-")), ["T3-Code-0.1.13-arm64.AppImage"], "缓存里的带版本，只留一个");
+      fetch = server(files);
+      await updateMain.prepare(REL, { ...deps, fetch });
+      assert.deepEqual(fetch.seen, [SOURCE, `${DL}/v0.1.13/latest-linux-arm64.yml`], "缓存核对得上：不再下");
+      fetch = server(files);
+      const q = await updateMain.prepare(REL, { ...deps, arch: "x64", fetch });
+      assert.equal(fetch.seen.at(-1), `${DL}/v0.1.13/T3-Code-x86_64.AppImage`);
+      assert(fs.readFileSync(path.join(q.work, "official.AppImage")).equals(x64));
+      // 下的和清单对不上：删掉、报错，下载目录也不留
+      fetch = server({ ...files, [`${DL}/v0.1.13/T3-Code-arm64.AppImage`]: Buffer.from("tampered") });
+      const works = () => fs.readdirSync(root).filter((n) => n.startsWith("work-")).length;
+      const before = works();
+      await assert.rejects(updateMain.prepare(REL, { ...deps, fetch }), /下载的 T3-Code-arm64\.AppImage 校验不对/);
+      assert.equal(works(), before);
+      assert(!fs.existsSync(path.join(root, "T3-Code-0.1.13-arm64.AppImage")));
+      // /opt 里的官方版已经是这一版：从它做，不下
+      fetch = server(files);
+      const same = await updateMain.prepare(REL, { ...deps, official: "0.1.13", fetch });
+      assert(!fs.existsSync(path.join(same.work, "official.AppImage")));
+      assert.deepEqual(fetch.seen, [SOURCE]);
+    } finally {
+      if (saved === undefined) delete process.env.XDG_CACHE_HOME;
+      else process.env.XDG_CACHE_HOME = saved;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("自动更新（主进程）：Windows 先用本 app 的 exe 装官方版，装好了再起更新器；没装成时不退出", async () => {
     const dir = tmp("t3x-diff-");
     try {

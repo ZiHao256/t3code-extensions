@@ -104,6 +104,7 @@ module.exports = (test) => {
     assert.equal(P.trayEnv(electron, "darwin").dark, false);
     electron.screen.display.scaleFactor = 1.25;
     assert.deepEqual(P.trayEnv(electron, "win32"), { platform: "windows", dark: true, scale: 1.25 });
+    assert.deepEqual(P.trayEnv(electron, "linux"), { platform: "linux", dark: true, scale: 2 }, "Linux 读不到面板深浅：按深色、32 像素画");
 
     const get = P.envChannel(electron, "darwin");
     assert(!log.some((x) => x[0] === "subscribe"), "没人要时不监听");
@@ -170,6 +171,9 @@ module.exports = (test) => {
     assert.deepEqual([sizeOf(text.icon), log.find((x) => x[0] === "fillText")[1], log.findLast((x) => x[0] === "fillStyle")[1]], ["24x24", "12", "#ffffff"], "只有 title：把字画成图标");
     assert.equal((await trayLook({}, WIN)).icon, null, "什么都没有：交给主进程报错");
     assert.equal((await trayLook({ icon: PNG, tooltip: 5 }, WIN)).tooltip, 5, "类型不对的原样交给主进程报错");
+    const linux = await trayLook({ title: "3", icon: PNG, status: { color: "#fbbf24", text: "待批准" } }, { platform: "linux", dark: true, scale: 2 });
+    assert.equal(sizeOf(linux.icon), "32x32", "Linux 和 Windows 一样画成方块");
+    assert.equal(linux.tooltip, "待批准", "字放到悬停说明");
     await assert.rejects(trayLook({ icon: `data:image/png;base64,${Buffer.from("not png").toString("base64")}` }, WIN), /解不出/);
   });
 
@@ -237,6 +241,8 @@ module.exports = (test) => {
     env = WIN;
     const win = loadHost({ tray: { ...bridge.tray, platform: "win32" } }).trayApi({ manifest: { id: "bar", permissions: ["tray"] }, files: {} }, { alive: true, disposers: [] });
     assert.deepEqual(win.features, { platform: "windows", inlineText: false });
+    const lx = loadHost({ tray: { ...bridge.tray, platform: "linux" } }).trayApi({ manifest: { id: "bar", permissions: ["tray"] }, files: {} }, { alive: true, disposers: [] });
+    assert.deepEqual(lx.features, { platform: "linux", inlineText: false });
     assert.equal(loadHost(null).trayApi({ manifest: { id: "bar", permissions: ["tray"] }, files: {} }, { alive: true, disposers: [] }).features, null, "不是桌面版");
   });
 };

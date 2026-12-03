@@ -2,6 +2,7 @@
 //   macOS（菜单栏）：图标 18 点高（按 2x 画）；status 是图标右下角的状态点，status.text 是旁边同色的胶囊。没有 status 时图标原样交给主进程。
 //   Windows（任务栏通知区域）：图标是 16 像素 × 缩放的方块，宽图（旧的“图标 + 标签”）取左边一块；单色图（template）按任务栏深浅涂白或黑；
 //     图标旁边放不下字：status.text（没有时是 title）放到悬停说明的第一行。
+//   Linux（桌面环境的托盘）：和 Windows 一样画成方块，32 像素，由托盘缩到面板的大小。
 // icon 可以是 { onDark, onLight }：按图标所在区域的深浅挑一张。图标区域的深浅色和缩放由主进程给（tray-platform.cjs），变了宿主会重画。
 const TRAY_MAC_H = 36; // 18 点 × 2
 const TRAY_MAX_W = 512; // 主进程的上限
@@ -119,7 +120,7 @@ async function trayLook({ title, tooltip, icon, template, status }, env) {
   const url = icon && typeof icon === "object" ? (env.dark ? icon.onDark : icon.onLight) : icon;
   const mono = template !== false;
   const ink = env.dark ? "#ffffff" : "#000000";
-  if (env.platform === "windows") {
+  if (env.platform !== "macos") {
     const lead = status?.text || (typeof title === "string" ? title.trim() : "");
     const tip = typeof tooltip === "string" || tooltip === undefined || tooltip === null ? [lead, tooltip].filter(Boolean).join("\n").slice(0, 1000) : tooltip; // 类型不对的原样交，让主进程报错
     const size = Math.min(64, Math.max(16, Math.round(16 * (env.scale || 1)))); // 主进程收图的上限是 64 像素高，再大由 Windows 缩

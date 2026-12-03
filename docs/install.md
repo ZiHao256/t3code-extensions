@@ -2,7 +2,7 @@
 
 # 安装与更新
 
-需要：`/Applications/T3 Code (Beta).app` 是官方 0.1.13（其他版本看 [README 里的对照表](../README.md#快速开始)），Node.js 22 以上。Windows 见[文末](#windows)。
+需要：`/Applications/T3 Code (Beta).app` 是官方 0.1.13（其他版本看 [README 里的对照表](../README.md#快速开始)），Node.js 22 以上。Windows、Linux 见文末（[Windows](#windows)、[Linux](#linux)）。
 
 ## 让 agent 安装
 
@@ -65,3 +65,23 @@ $env:ELECTRON_RUN_AS_NODE = 1
 - 应用内更新（0.9.1 起）也用 T3 的更新按钮。新版针对的 T3 版本和官方版不一样时，要那个版本的官方安装程序：同样差量下载（0.1.12 → 0.1.13 约 282 MB，整包约 395 MB），确认安装时先校验官方签名、在后台静默把官方版升上去，再重装。官方 T3 开着时不升，提示先退出它；官方版比新版针对的还新时没法自动更新。下载、日志（`update.log`）在 `%USERPROFILE%\AppData\Local\t3code-extensions`；
 - 0.9.0 没有应用内更新，要手动更新一次：退出应用，在仓库里 `git pull`，然后 `node install.cjs uninstall` 再 `install`（原来用 `--isolated` 的照样加上；卸载不删数据）；
 - T3 设置里让后台跑在 WSL 里时，后台扩展不加载（网页里的扩展照常）。
+
+## Linux
+
+支持 x64 和 arm64，X11、Wayland 都行。需要官方 T3 Code (Beta) 0.1.13：官方 deb 装在 `/opt/T3 Code (Beta)` 时直接用；没装时把官方的 `.deb`、`.AppImage` 或解开的目录作为 `install` 的最后一个参数（架构要和本机一致；AppImage 用它自带的 `--appimage-extract` 解开，不用 FUSE）。用桌面用户运行，不要在命令前加 sudo：
+
+```sh
+node install.cjs install                                                   # 用 /opt 里的官方版；和官方版共用 ~/.t3，两者不能同时开
+node install.cjs install --isolated ~/Downloads/T3-Code-x86_64.AppImage   # 独立数据（~/.config/t3-extensions-profile）和端口 3775，可以和官方版同时开
+node install.cjs status
+node install.cjs uninstall           # 先退出应用
+```
+
+装好的应用在 `~/.local/share/t3code-extensions`，应用菜单里有「T3 Code Extensions」（目录按 XDG 环境变量）。安装过程：复制官方版 → 核对是官方 0.1.13、本机架构 → 给 `app.asar` 打补丁（同样先核对原始哈希、检查语法）。官方的 Linux 包没有能在本机核对的签名：`.deb`、`.AppImage` 按这个仓库记下的官方 sha256 核对，对不上就不解开、不运行；给的是解开的目录时只能靠版本号、架构和补丁的原始哈希。
+
+沙箱：Ubuntu 23.10 起，系统默认不让普通程序建用户命名空间，Chromium 的沙箱要用它。官方 deb 给 `/opt` 里的程序装了一份放行的 AppArmor 配置，复制出来的这份不在那个路径上，所以 `install` 会用 sudo（要输密码）加一份同样的 `/etc/apparmor.d/t3code-extensions-<用户 ID>`，只放行这份安装的程序。安装目录的路径上有别人也能改的目录时不加（别人能把自己的程序换到这个路径上）。没加上（没给密码、没有 sudo 权限），或者配置不在内核里了（比如被手动卸下）时，应用只能关掉沙箱启动，`status` 会提示；再运行一次 `install` 可以重试。`uninstall` 先用 sudo 删掉这份配置再删应用，删不掉时不卸载，可以再运行一次。
+
+和 macOS 版的区别：
+- 菜单栏图标在桌面环境的托盘里（GNOME 要装 AppIndicator 扩展）；拿不到图标的位置，小窗开在鼠标旁边；
+- 应用内更新也用 T3 的更新按钮。新版针对的 T3 版本和 `/opt` 里的官方版不一样（或者没装 deb）时，要那个版本的官方 AppImage（约 250 MB，官方没有分块索引，下整包），按官方公布的 sha512 核对后用它重装；`/opt` 里的官方版不动，用 apt 更新。下载、日志（`update.log`）在 `~/.cache/t3code-extensions`；
+- T3 每次启动都把 `t3code://` 链接（网页登录的回调等）登记给自己，副本和官方版谁最后打开就归谁；卸载时登记在副本上的会删掉，官方版下次启动会登记回去。

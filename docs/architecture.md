@@ -7,7 +7,8 @@
 - 后台扩展另有四处补丁（`lib/patch-server.cjs`）：preload 给主窗口一个只能领一次的入口（宿主先领走，界面扩展拿不到；同步后台脚本、读扩展输出目录都经过它）；主进程校验并落盘后台脚本；T3 后台加载它们，并在 Antigravity provider 里接回额度读取（T3 0.1.13 删掉了自己的读取，补丁照 0.1.12 的做法：只在有扩展接手时读，健康检查通过、会话开始时读，不挡这两件事，一次只读一个；登录、登出时作废正在读的结果）；最后一处改在 `runtimeLayer` 里：在 T3 所有 provider 共用的 managed provider 里加一个开关，T3 原本只让健康检查的结果改已发布的额度，Antigravity 打开这个开关后，只要有额度要显示或要清掉，额度就和登录状态、模型列表在同一次发布里更新，不用等正在跑的健康检查（没装额度扩展时照 T3 原样发布）；同时在 `ProviderRegistry` 合并上次保存的模型列表后再重算 Antigravity 窗口的 `modelIds`。别的 provider 不打开、也不受影响。测试用官方 app 里真的 provider、managed provider 和 `ProviderRegistry` 跑这些时序。
 - 界面语言跟着 T3：T3 的原文是英文，中文由它的翻译函数在渲染时查表。导航和搜索里的“Extensions / 扩展”靠在这个翻译函数入口补了一处；扩展页和扩展自己按 `<html lang>` 选中文或英文，其他语言显示英文。
 - 依赖 0.1.13 压缩代码里的变量名，T3 一更新就要重新适配（扩展不用改，只改这个仓库）；补丁前会核对原始文件哈希，对不上直接拒绝安装，不会装出一个坏掉的应用。
-- 本机 ad-hoc 签名，没有官方签名和公证，也没有 Hardened Runtime：官方的 entitlements 依赖官方描述文件，ad-hoc 签名带上它们反而启动不了。
-- 主程序换成自己的 Mach-O UUID（由 bundle id 推出，重装、更新都不变）：macOS 的本地网络权限除了签名还看主程序 UUID（[TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)）。实测和官方版同一个 UUID 时，应用里的终端和 agent 连局域网会被静默拦截，也不弹授权框；换成自己的 UUID 后会弹框，之后更新（签名变了、UUID 不变）授权沿用。
+- macOS 本机 ad-hoc 签名，没有官方签名和公证，也没有 Hardened Runtime：官方的 entitlements 依赖官方描述文件，ad-hoc 签名带上它们反而启动不了。
+- macOS 主程序换成自己的 Mach-O UUID（由 bundle id 推出，重装、更新都不变）：macOS 的本地网络权限除了签名还看主程序 UUID（[TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)）。实测和官方版同一个 UUID 时，应用里的终端和 agent 连局域网会被静默拦截，也不弹授权框；换成自己的 UUID 后会弹框，之后更新（签名变了、UUID 不变）授权沿用。
 - `--isolated` 副本和官方版注册的是同一个 `t3code://` 链接。两者同时开着时，T3 Connect 等网页登录的回调可能被另一个应用接走，这时先关掉另一个再登录。
 - T3 官方正在做插件系统（实验 PR，尚未合并）。合并后计划把这些扩展迁成官方插件，这个宿主就可以退役。
+- Windows、Linux 版用同一套补丁，平台差异（安装位置、沙箱、更新方式）见[安装与更新](install.md)。

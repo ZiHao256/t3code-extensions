@@ -7,7 +7,7 @@
 **T3 Code 的非官方扩展宿主和扩展市场**<br/>
 装好后 T3 Code 的设置里会多一个“扩展”页，在那里装扩展、开关扩展、改扩展的设置。
 
-<p align="center"><a href="https://github.com/ZiHao256/t3code-extensions/releases/latest"><img src="https://img.shields.io/github/v/release/ZiHao256/t3code-extensions?style=flat-square&label=version&color=7c3aed" alt="Version" /></a> <a href="https://github.com/pingdotgg/t3code/releases/tag/v0.1.13"><img src="https://img.shields.io/badge/T3_Code-0.1.13-0ea5e9?style=flat-square" alt="T3 Code 0.1.13" /></a> <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A5%2022-339933?style=flat-square" alt="Node.js ≥ 22" /></a> <img src="https://img.shields.io/badge/dependencies-0-22c55e?style=flat-square" alt="Zero dependencies" /> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20x64-64748b?style=flat-square" alt="macOS | Windows x64" /> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT license" /></a></p>
+<p align="center"><a href="https://github.com/ZiHao256/t3code-extensions/releases/latest"><img src="https://img.shields.io/github/v/release/ZiHao256/t3code-extensions?style=flat-square&label=version&color=7c3aed" alt="Version" /></a> <a href="https://github.com/pingdotgg/t3code/releases/tag/v0.1.13"><img src="https://img.shields.io/badge/T3_Code-0.1.13-0ea5e9?style=flat-square" alt="T3 Code 0.1.13" /></a> <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A5%2022-339933?style=flat-square" alt="Node.js ≥ 22" /></a> <img src="https://img.shields.io/badge/dependencies-0-22c55e?style=flat-square" alt="Zero dependencies" /> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20x64%20%7C%20Linux-64748b?style=flat-square" alt="macOS | Windows x64 | Linux" /> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT license" /></a></p>
 
 **[⬇ 安装](#快速开始)** · [实机演示](#实机演示) · [扩展一览](#扩展一览) · [写扩展](docs/writing-extensions.md) · [文档导航](#文档导航)
 
@@ -47,7 +47,7 @@
 
 ## 快速开始
 
-需要：官方 T3 Code (Beta)（macOS 装在 `/Applications`，Windows x64 装在官方安装程序的默认位置），Node.js 22 以上。每个版本的宿主只认一个 T3 版本：
+需要：官方 T3 Code (Beta)（macOS 装在 `/Applications`，Windows x64 装在官方安装程序的默认位置，Linux 用官方 deb 装好的或者官方的 `.deb`、`.AppImage`），Node.js 22 以上。每个版本的宿主只认一个 T3 版本：
 
 | T3 Code | 用这个版本 |
 |---|---|
@@ -64,6 +64,8 @@ node install.cjs install --isolated  # 或者：独立数据，可以和官方�
 装好的应用在 `~/Applications/T3 Code Extensions.app`。之后用 T3 侧栏的更新按钮更新宿主。想让 coding agent 代装，或者想了解安装过程、卸载、从旧版切换，见[安装与更新](docs/install.md)。
 
 Windows x64 上命令一样（在 PowerShell 里运行），装好后从开始菜单打开「T3 Code Extensions」。Windows 版 0.9.1 起有应用内更新，0.9.0 要手动更新一次，见[安装与更新](docs/install.md#windows)。
+
+Linux（x64、arm64）上命令也一样，没装官方 deb 时把官方 `.deb` 或 `.AppImage` 的路径加在最后；Ubuntu 上安装时会用 sudo 加一份 AppArmor 配置给沙箱用，见[安装与更新](docs/install.md#linux)。
 
 第一次在应用里访问局域网（比如终端或 agent 去 SSH 另一台电脑）时，macOS 会询问是否允许"查找本地网络上的设备"，请点允许。点了不允许的话，到 系统设置 → 隐私与安全性 → 本地网络 里打开 T3 Code Extensions。
 
