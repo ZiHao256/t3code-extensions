@@ -155,11 +155,32 @@ const t3xServerMain = (() => {
   }
 
   // apiVersion 6：窗口里的扩展调用自己后台用 t3x.handle 登记的函数（host.server.call）。
-  // T3 后台在 <dir>/rpc.sock 上听（目录 0700，只有这台 Mac 上的这个用户能连）；一次调用一条连接，去一行 JSON、回一行 JSON。
+  // T3 后台在 <dir>/rpc.sock 上听（目录 0700，只有这台电脑上的这个用户能连；Windows 见 rpcPath）；一次调用一条连接，去一行 JSON、回一行 JSON。
   // 扩展 id 由窗口里的宿主按调用方填，扩展自己改不了；参数和返回值只能是 JSON，有大小和时间上限。
   const CALL_NAME_RE = /^[A-Za-z][\w.-]{0,63}$/;
   const CALL_LIMIT = { request: 256 << 10, response: 4 << 20, ms: 60_000 }; // 按 UTF-8 字节算
   const indexGen = new Map(); // dir -> 最近写的 index.json 的 SHA-256：调用带上它，后台还没重载到这一份就先重载
+  const PIPE_RE = /^\\\\\.\\pipe\\t3x-[0-9a-f-]{36}$/;
+
+  /** Windows 上是后台随机起名的 named pipe，名字和后台的 pid 在 rpc.pipe 里（server.mjs 的 listenPipe）。 */
+  function rpcPath(dir) {
+    if (process.platform !== "win32") return path.join(dir, "rpc.sock");
+    let info;
+    try {
+      info = JSON.parse(fs.readFileSync(path.join(dir, "rpc.pipe"), "utf8"));
+    } catch (error) {
+      if (error.code === "ENOENT") fail("T3 后台还没准备好，稍后再试");
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    if (!PIPE_RE.test(info?.name ?? "") || !Number.isSafeInteger(info.pid) || info.pid <= 0) fail("rpc.pipe 的内容不对");
+    // 写下它的后台退了以后，这个名字别的用户也能开：只连后台还活着的（活着时别的用户开不了同名 pipe）
+    try {
+      process.kill(info.pid, 0);
+    } catch {
+      fail("T3 后台还没准备好，稍后再试");
+    }
+    return info.name;
+  }
 
   function call(dir, id, name, data) {
     if (typeof id !== "string" || !ID_RE.test(id)) fail("扩展 id 无效");
@@ -172,7 +193,7 @@ const t3xServerMain = (() => {
     }
     if (Buffer.byteLength(line) > CALL_LIMIT.request) fail("参数超过 256 KB");
     return new Promise((resolve, reject) => {
-      const sock = net.connect(path.join(dir, "rpc.sock"));
+      const sock = net.connect(rpcPath(dir)); // 抛错时这个 Promise 被拒绝，和连不上一样
       let buf = "";
       let size = 0;
       const done = (fn, value) => {

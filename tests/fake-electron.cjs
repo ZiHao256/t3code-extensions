@@ -32,7 +32,7 @@ const emitter = () => {
 /** 假的弹出小窗（BrowserWindow）。 */
 function fakeWindow(log) {
   const ev = emitter();
-  const wc = { ...emitter(), handler: null, setWindowOpenHandler(h) { this.handler = h; } };
+  const wc = { ...emitter(), handler: null, throttling: true, setWindowOpenHandler(h) { this.handler = h; }, setBackgroundThrottling(v) { this.throttling = v; } };
   return {
     ...ev,
     webContents: wc,
@@ -85,7 +85,7 @@ function fakeElectron() {
       log.push(["popUp", m.template.length]);
     }
     getBounds() {
-      return { x: 1400, y: 0, width: 30, height: 24 };
+      return this.bounds ?? { x: 1400, y: 0, width: 30, height: 24 };
     }
     destroy() {
       this.destroyed = true;
@@ -102,7 +102,24 @@ function fakeElectron() {
     Menu: { buildFromTemplate: (template) => ({ template }) },
     BrowserWindow: { fromWebContents: (wc) => wc.win },
     app: { focus: (o) => log.push(["app.focus", o]) },
-    screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } }) },
+    // 默认是 macOS：菜单栏在上面占 25；测试可以换 display、cursor
+    screen: {
+      ...emitter(),
+      display: { bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 25, width: 1440, height: 875 }, scaleFactor: 2 },
+      cursor: { x: 0, y: 0 },
+      getDisplayNearestPoint(p) {
+        log.push(["nearest", p]);
+        return this.display;
+      },
+      getCursorScreenPoint() {
+        return this.cursor;
+      },
+      getPrimaryDisplay() {
+        return this.display;
+      },
+    },
+    nativeTheme: { shouldUseDarkColorsForSystemIntegratedUI: true, ...emitter() },
+    systemPreferences: { style: "Dark", getUserDefault(k, t) { log.push(["default", k, t]); return this.style; }, subscribeNotification(name, fn) { log.push(["subscribe", name]); this.notify = fn; } },
   };
   const sender = (id, type = "window") => ({ ...emitter(), id, win, sent: [], destroyed: false, handler: null, getType: () => type, isDestroyed() { return this.destroyed; }, send(...a) { this.sent.push(a); }, setWindowOpenHandler(h) { this.handler = h; } });
   return { electron, log, trays, sender, popover: () => fakeWindow(log) };

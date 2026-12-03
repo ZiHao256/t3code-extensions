@@ -69,9 +69,11 @@ module.exports = (test) => {
       assert.throws(() => serverMain.readOutput(root, "pets", "job1/link.png"), /符号链接/);
       fs.symlinkSync(base, path.join(dir, "up"));
       assert.throws(() => serverMain.readOutput(root, "pets", "up/secret.txt"), /符号链接/);
-      // 命名管道：不是普通文件，不打开（打开会卡住主进程）
-      require("node:child_process").execFileSync("mkfifo", [path.join(dir, "job1", "pipe.png")]);
-      assert.throws(() => serverMain.readOutput(root, "pets", "job1/pipe.png"), /不是文件/);
+      // 命名管道：不是普通文件，不打开（打开会卡住主进程）。Windows 的文件系统里没有
+      if (process.platform !== "win32") {
+        require("node:child_process").execFileSync("mkfifo", [path.join(dir, "job1", "pipe.png")]);
+        assert.throws(() => serverMain.readOutput(root, "pets", "job1/pipe.png"), /不是文件/);
+      }
       // 扩展目录本身是链接：建目录和读都拒绝
       fs.symlinkSync(base, path.join(root, "evil"));
       assert.throws(() => serverMain.outputDir(root, "evil"), /不是目录/);

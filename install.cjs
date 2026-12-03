@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 // macOS：把官方 T3 Code（版本见 lib/patch.cjs 的 T3_VERSION）复制一份到 ~/Applications，打上扩展宿主补丁，本机重新签名。官方版不动。
+// Windows x64 见 lib/install-win.cjs（命令行同一套，在这里分派）。
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
@@ -309,18 +310,25 @@ async function update(work, { official = DEFAULT_SOURCE, open = reopen, exitTime
   return result;
 }
 
+// 在命令行分派之前导出：lib/install-win.cjs 要用这里的 patchArchive
+module.exports = { APP_NAME, BUNDLE_ID, ISOLATED_PORT, patchArchive, patchesFor, replaceOfficial, unpackOfficial, update, uuidOffsets, setExecutableUuid };
+
 if (require.main === module) {
   try {
     const args = process.argv.slice(2);
     const isolated = args.includes("--isolated");
     const [command, source, ...extra] = args.filter((a) => a !== "--isolated");
     if (!command || command === "--help") {
-      console.log(`用法：node install.cjs install [--isolated] [官方 T3 Code.app，默认 ${DEFAULT_SOURCE}] | status | uninstall`);
+      const official = process.platform === "win32" ? "官方 T3 Code 的安装目录，默认 %LOCALAPPDATA%\\Programs\\t3code" : `官方 T3 Code.app，默认 ${DEFAULT_SOURCE}`;
+      console.log(`用法：node install.cjs install [--isolated] [${official}] | status | uninstall`);
     } else {
-      assert(process.platform === "darwin", "目前只支持 macOS");
-      assert(process.getuid() !== 0, "请用桌面用户运行，不要 sudo");
+      const win = process.platform === "win32";
+      assert(process.platform === "darwin" || (win && process.arch === "x64"), "目前只支持 macOS 和 Windows x64");
+      assert(win || process.getuid() !== 0, "请用桌面用户运行，不要 sudo");
       assert(extra.length === 0 && (command === "install" || (command === "update" && source && !isolated) || (source === undefined && !isolated)), "参数不正确");
-      if (command === "install") install(source, isolated);
+      assert(!win || command !== "update", "Windows 版暂不支持自动更新");
+      const impl = win ? require("./lib/install-win.cjs") : { install, status, uninstall };
+      if (command === "install") impl.install(source, isolated);
       else if (command === "update") {
         update(path.resolve(source)).then(
           (r) => (process.exitCode = r.ok ? 0 : 1),
@@ -330,8 +338,8 @@ if (require.main === module) {
           },
         );
       }
-      else if (command === "status") status();
-      else if (command === "uninstall") uninstall();
+      else if (command === "status") impl.status();
+      else if (command === "uninstall") impl.uninstall();
       else throw new Error(`未知命令：${command}`);
     }
   } catch (error) {
@@ -340,4 +348,3 @@ if (require.main === module) {
   }
 }
 
-module.exports = { patchArchive, patchesFor, replaceOfficial, unpackOfficial, update, uuidOffsets, setExecutableUuid };

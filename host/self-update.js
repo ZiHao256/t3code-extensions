@@ -37,6 +37,8 @@ function hostUpdateText(s) {
   if (s.errorContext === "install") return L("安装失败", "Install failed");
   const official = s.t3x?.official;
   switch (s.status) {
+    case "disabled":
+      return L("暂不支持自动更新", "No auto-update yet");
     case "checking":
       return L("检查中…", "Checking…");
     case "up-to-date":
@@ -57,7 +59,7 @@ function HostVersion({ ui }) {
   const s = hostUpdate;
   const status = hostUpdateText(s);
   const reason = hostCheckError ?? (s?.errorContext ? s.message : null);
-  const canCheck = updateBridge && !["checking", "downloading", "downloaded"].includes(s?.status);
+  const canCheck = updateBridge && !["checking", "downloading", "downloaded", "disabled"].includes(s?.status);
   return h(
     "div",
     { className: "t3x-host-version" },

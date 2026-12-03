@@ -2,7 +2,7 @@
 
 # Install and update
 
-Requirements: `/Applications/T3 Code (Beta).app` is the official 0.1.13 (for other versions see [the table in the README](../README.en.md#quick-start)), and Node.js 22 or later.
+Requirements: `/Applications/T3 Code (Beta).app` is the official 0.1.13 (for other versions see [the table in the README](../README.en.md#quick-start)), and Node.js 22 or later. For Windows, see [the end of this page](#windows).
 
 ## Install with an agent
 
@@ -39,3 +39,28 @@ The installed app is `~/Applications/T3 Code Extensions.app`. Installation verif
 - Local pets in `local-pets/` are no longer merged in; upload them again with "Add desk pet" in the desk pet settings.
 
 **Switching from T3 Code Enhancer**: quit Enhancer, run `node macos.cjs uninstall` in the old repository (threads are in `~/.t3` and are not affected), then run `node install.cjs install` here. The two can coexist; with shared data, only one can be open at a time.
+
+## Windows
+
+x64 only. You need the official T3 Code (Beta) 0.1.13 where the official installer puts it, `%LOCALAPPDATA%\Programs\t3code` (if it's elsewhere, pass that folder as the last argument to `install`). In PowerShell:
+
+```powershell
+node install.cjs install             # shares %USERPROFILE%\.t3 with the official app; the two can't run at the same time
+node install.cjs install --isolated  # separate data (%APPDATA%\t3-extensions-profile) and port 3775, can run alongside the official app
+node install.cjs status
+node install.cjs uninstall           # quit the app first
+```
+
+Without Node.js, you can use the runtime that comes with the official T3 instead of `node`:
+
+```powershell
+$env:ELECTRON_RUN_AS_NODE = 1
+& "$env:LOCALAPPDATA\Programs\t3code\T3 Code (Beta).exe" install.cjs install | Out-Host
+```
+
+The installed app is in `%LOCALAPPDATA%\Programs\T3 Code Extensions`, with T3 Code Extensions in the Start menu. What install does: copies the official app (without its uninstaller) → checks the exe's official signature → patches `app.asar` and `server.asar` in `resources` (checking the original hashes and the syntax, as on macOS). Electron on Windows doesn't check asar integrity, so the exe and its signature stay untouched.
+
+Differences from the macOS version:
+- Menu bar icons (such as Menu bar threads') sit in the notification area at the bottom right of the taskbar; at first they may be in the ^ overflow, and you can drag them onto the taskbar;
+- No in-app update; where T3's update button would be, it shows Updates unavailable. To update, quit the app, run `git pull` in the repository, then `node install.cjs uninstall` and `install` again (add `--isolated` again if you used it; uninstalling keeps your data);
+- When T3's settings run the backend in WSL, background extensions don't load (extensions in the window still work).

@@ -1,0 +1,107 @@
+"use strict";
+// Windows 版（lib/install-win.cjs）：补丁分到两个 asar、主进程开头的设置；Windows 上报不能自动更新（update-main.cjs）。
+// 安装、签名校验、快捷方式要在 Windows 上对着官方版实跑（node install.cjs install），这里不测。
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const vm = require("node:vm");
+const { writeAsar } = require("../lib/asar.cjs");
+const updateMain = require("../host/update-main.cjs");
+
+const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+
+/** 写一个只有这些文件的 asar（key 用 / 分隔）。 */
+function fakeAsar(file, entries) {
+  const header = { files: {} };
+  const files = new Map();
+  for (const key of Object.keys(entries)) {
+    const parts = key.split("/");
+    let node = header;
+    for (const dir of parts.slice(0, -1)) node = node.files[dir] ??= { files: {} };
+    files.set(key, (node.files[parts.at(-1)] = { offset: "0", size: 0 }));
+  }
+  writeAsar({ header, files, read: (key) => Buffer.from(entries[key]) }, new Map(), file);
+}
+
+/** 在 mac 上也能加载：install-win.cjs 加载时读这两个目录（这里的测试只拼路径，不往里写）。 */
+const APPDATA = process.env.APPDATA ?? path.join(os.tmpdir(), "t3x-fake", "Roaming");
+function loadInstallWin() {
+  const saved = { LOCALAPPDATA: process.env.LOCALAPPDATA, APPDATA: process.env.APPDATA };
+  process.env.LOCALAPPDATA ??= path.join(os.tmpdir(), "t3x-fake", "Local");
+  process.env.APPDATA = APPDATA;
+  try {
+    return require("../lib/install-win.cjs");
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k];
+  }
+}
+
+module.exports = (test) => {
+  test("Windows 安装：补丁分到目标所在的 asar，找不到位置的报出来", () => {
+    const base = tmp("t3x-win-");
+    try {
+      const win = loadInstallWin();
+      fakeAsar(path.join(base, "app.asar"), { "apps/desktop/dist-electron/main.cjs": "main" });
+      fakeAsar(path.join(base, "server.asar"), { "apps/server/dist/server-abc.mjs": "server", "apps/server/dist/client/x.js": "x" });
+      const main = { label: "主进程", targetRegex: /^apps\/desktop\/dist-electron\/main\.cjs$/ };
+      const server = { label: "后台", targetRegex: /^apps\/server\/dist\/server-\w+\.mjs$/ };
+      const seen = [];
+      win.byArchive(base, [main, server], (file, asar, list) => seen.push([path.basename(file), list.map((p) => p.label), asar.files.size]));
+      assert.deepEqual(seen, [["app.asar", ["主进程"], 1], ["server.asar", ["后台"], 2]]);
+      const lost = { label: "不存在的模块", targetRegex: /^nope$/ };
+      assert.throws(() => win.byArchive(base, [main, lost], () => {}), /找不到这些补丁的位置：不存在的模块/);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("Windows 安装：主进程开头设好环境变量，开始菜单快捷方式补上 AppUserModelID（只改指向自己的）", async () => {
+    const win = loadInstallWin();
+    const appData = APPDATA;
+    {
+      const lnk = path.join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "T3 Code Extensions.lnk");
+      const run = async ({ isolated = false, exists = true, target = "C:\\App\\T3 Code Extensions.exe", id = "" } = {}) => {
+        const text = win.mainPatch(isolated).apply("globalThis.mainRan = process.env.T3CODE_DISABLE_AUTO_UPDATE;");
+        const writes = [];
+        const electron = {
+          app: { whenReady: async () => {} },
+          shell: {
+            readShortcutLink: (p) => (assert.equal(p, lnk), { target, appUserModelId: id }),
+            writeShortcutLink: (...args) => writes.push(args),
+          },
+        };
+        const ctx = vm.createContext({
+          process: { env: {}, execPath: "c:\\app\\t3 code extensions.exe" },
+          require: (m) => (m === "electron" ? electron : m === "node:fs" ? { existsSync: (p) => (assert.equal(p, lnk), exists) } : assert.fail(m)),
+          console,
+        });
+        vm.runInContext(text, ctx);
+        await new Promise((r) => setImmediate(r));
+        return { text, env: { ...ctx.process.env }, mainRan: ctx.mainRan, writes: JSON.parse(JSON.stringify(writes)) }; // vm 里建的对象原型不同
+      };
+      const shared = await run();
+      assert(shared.text.startsWith("/* T3X_WIN_MAIN_V1 */\n"), "标记在最前面");
+      assert.deepEqual(shared.env, { T3CODE_DISABLE_AUTO_UPDATE: "1", T3CODE_DESKTOP_APP_USER_MODEL_ID: "local.t3-extensions.app" });
+      assert.equal(shared.mainRan, "1", "T3 的代码在设好以后才跑");
+      assert.deepEqual(shared.writes, [[lnk, "update", { appUserModelId: "local.t3-extensions.app" }]]);
+      const isolated = await run({ isolated: true });
+      assert.equal(isolated.env.T3CODE_HOME, path.join(appData, "t3-extensions-profile", "t3-home"));
+      assert.equal(isolated.env.T3CODE_PORT, "3775");
+      assert.deepEqual((await run({ id: "local.t3-extensions.app" })).writes, [], "已经设好了不再写");
+      assert.deepEqual((await run({ target: "C:\\Other\\app.exe" })).writes, [], "指向别处的快捷方式不动");
+      assert.deepEqual((await run({ exists: false })).writes, [], "没有快捷方式不建");
+    }
+  });
+
+  test("Windows 版报不能自动更新：查、下载、安装都不做", async () => {
+    const emitted = [];
+    const reason = "Windows 版暂不支持自动更新";
+    const u = updateMain.createUpdater({ version: "0.8.2", runtime: {}, deps: () => assert.fail("不该用到"), emit: (s) => emitted.push(s), disabled: reason });
+    assert.deepEqual([u.state().enabled, u.state().status, u.state().message], [false, "disabled", reason], "T3 显示成 Updates unavailable 加这句");
+    assert.deepEqual(await u.check(), { checked: false, state: u.state() });
+    assert.equal((await u.download()).accepted, false);
+    assert.equal((await u.install("0.9.0")).accepted, false);
+    assert.deepEqual(emitted, []);
+  });
+};

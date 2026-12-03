@@ -202,12 +202,13 @@ const t3xUpdateMain = (() => {
   /**
    * T3 的更新状态（DesktopUpdateState）和几个动作。deps() 每次现取：fetch、home、arch、official、execPath、spawn、quit、readyTimeout?；
    * emit(state) 推给窗口。多带的 t3x.official 是这次要下的官方 T3 版本（不用下时 null），扩展页标题旁显示。
+   * disabled：不能自动更新的原因（T3 显示成“Updates unavailable”加这句），这时查、下载、安装都不做。
    */
-  function createUpdater({ version, runtime, deps, emit }) {
+  function createUpdater({ version, runtime, deps, emit, disabled = null }) {
     let state = {
-      ...{ enabled: true, status: "idle", channel: "latest", currentVersion: version, ...runtime },
+      ...{ enabled: !disabled, status: disabled ? "disabled" : "idle", channel: "latest", currentVersion: version, ...runtime },
       ...{ availableVersion: null, downloadedVersion: null, releaseNotes: [], omittedReleaseCount: 0, downloadPercent: null },
-      ...{ checkedAt: null, message: null, errorContext: null, canRetry: false, t3x: { official: null } },
+      ...{ checkedAt: null, message: disabled, errorContext: null, canRetry: false, t3x: { official: null } },
     };
     let release = null; // 查到的新版
     let prepared = null; // 下好的 { work, args }
@@ -221,6 +222,7 @@ const t3xUpdateMain = (() => {
 
     // 返回 T3 的 DesktopUpdateCheckResult；查不到时状态不变，原因放在返回的 message 里（T3 用 toast 显示）
     async function check() {
+      if (disabled) return { checked: false, state };
       if (busy()) return { checked: true, state }; // 正在查、在下或已下好：不再查，也不算失败
       const before = state;
       set({ status: "checking", message: null, errorContext: null });
@@ -313,7 +315,9 @@ const t3xUpdateMain = (() => {
       quit: () => electron.app.quit(),
     });
     const send = (wc, s) => wc.send(CH.state, s);
-    const updater = createUpdater({ version, runtime, deps, emit: (s) => electron.BrowserWindow.getAllWindows().forEach((w) => w.isDestroyed() || send(w.webContents, s)) });
+    // shortcut: Windows 版的下载和换包（官方安装包是 NSIS exe）还没做，先报不能自动更新；做好后去掉
+    const disabled = process.platform === "win32" ? "Windows 版暂不支持自动更新" : null;
+    const updater = createUpdater({ version, runtime, deps, disabled, emit: (s) => electron.BrowserWindow.getAllWindows().forEach((w) => w.isDestroyed() || send(w.webContents, s)) });
     const ours = {
       [CH.get]: () => updater.state(),
       [CH.check]: () => updater.check(),
@@ -339,7 +343,7 @@ const t3xUpdateMain = (() => {
       const original = wc.send.bind(wc);
       wc.send = (channel, ...args) => (channel === CH.state ? original(channel, updater.state()) : original(channel, ...args));
     });
-    electron.app.whenReady().then(() => setTimeout(() => void updater.check(), 10_000));
+    if (!disabled) electron.app.whenReady().then(() => setTimeout(() => void updater.check(), 10_000));
     electron.ipcMain.handle("t3x:update:result", guard(() => takeResult(home)));
   }
 

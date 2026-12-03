@@ -26,7 +26,7 @@ my-ext/
 }
 ```
 
-`apiVersion`：用到 `host.t3` 或 `host.system` 写 `8`；用到 `host.tray`、`host.agent.replies` 或 `host.agent.useUsage` 写 `7`；用到 `host.server` 或后台的 `t3x.handle` / `t3x.lang` 写 `6`；用到 `host.agent` 或 `host.outputs` 写 `5`；带后台脚本（`entries.server`）写 `4`；用到 `host.dom` 或 `host.confirm()` 写 `3`；用到设置面板的 `Input` / `Select` 系列、`host.openSettings()` 或 `host.contextMenu()` 写 `2`；只用其余接口写 `1`。宿主会拒绝安装 apiVersion 比自己新的扩展。
+`apiVersion`：用到 `host.tray` 的 `status`、`icon: { onDark, onLight }` 或 `host.tray.features` 写 `9`；用到 `host.t3` 或 `host.system` 写 `8`；用到 `host.tray`、`host.agent.replies` 或 `host.agent.useUsage` 写 `7`；用到 `host.server` 或后台的 `t3x.handle` / `t3x.lang` 写 `6`；用到 `host.agent` 或 `host.outputs` 写 `5`；带后台脚本（`entries.server`）写 `4`；用到 `host.dom` 或 `host.confirm()` 写 `3`；用到设置面板的 `Input` / `Select` 系列、`host.openSettings()` 或 `host.contextMenu()` 写 `2`；只用其余接口写 `1`。宿主会拒绝安装 apiVersion 比自己新的扩展。
 
 `repository` 可选：扩展的 GitHub 仓库，卡片上的“详情”链接到这里。
 
@@ -52,7 +52,7 @@ my-ext/
 | `host.agent` | 用你在 T3 里配置的 agent 开会话、发消息，要声明 `"permissions": ["agent"]`，见下文“让 agent 干活” |
 | `host.outputs.dir()`、`host.outputs.read(path)` | 扩展自己的输出目录 `<T3 数据目录>/t3x-out/<id>/`：`dir()` 返回绝对路径（不存在就建），`read("job/sheet.png")` 读里面的文件，不存在是 `null`，否则 `{ bytes, size, modified }`。只读普通文件，路径不能含 `..`、不跟随符号链接、不读硬链接，单个文件最大 32 MB；读的时候文件大小变了（还在写）会抛错，稍后再读 |
 | `host.server.call(name, data?)` | 调用本扩展后台用 `t3x.handle(name, fn)` 登记的函数，返回它的结果；只有带后台脚本的扩展有。见下文“后台扩展” |
-| `host.tray` | 在 macOS 菜单栏放一个图标，点开是菜单或扩展自己画的小窗，要声明 `"permissions": ["tray"]`，见下文“菜单栏” |
+| `host.tray` | 在菜单栏（Windows 上是任务栏的通知区域）放一个图标，点开是菜单或扩展自己画的小窗，要声明 `"permissions": ["tray"]`，见下文“菜单栏” |
 | `host.t3` | 直接读 T3 自己的数据（会话、环境、设置等的 atom），要声明 `"permissions": ["t3-internals"]`，见下文“T3 内部数据” |
 | `host.system` | 系统通知、写剪贴板、用浏览器打开链接，要声明 `"permissions": ["system"]`，见下文“系统能力” |
 | `host.lang()`、`host.useLang()` | 当前界面语言：T3 是中文时为 `"zh"`，其他语言都是 `"en"`。`useLang` 是 React hook，切语言时触发重绘 |
@@ -86,15 +86,20 @@ my-ext/
 
 ## 菜单栏
 
-声明 `"apiVersion": 7`、`"permissions": ["tray"]` 的扩展可以用 `host.tray` 在 macOS 菜单栏放一个图标（宿主 0.8.0 起），安装确认框和卡片上会标出“菜单栏”。点开可以是原生菜单（`items`），也可以是扩展自己用 React 画的弹出小窗（`popover`）。每个扩展一个图标；扩展停用、卸载，或者 T3 窗口关掉、重载时自动去掉：
+声明 `"apiVersion": 7`、`"permissions": ["tray"]` 的扩展可以用 `host.tray` 在 macOS 菜单栏放一个图标（宿主 0.8.0 起；0.9.0 起 Windows 上放在任务栏的通知区域，用法一样），安装确认框和卡片上会标出“菜单栏”。点开可以是原生菜单（`items`），也可以是扩展自己用 React 画的弹出小窗（`popover`）。每个扩展一个图标；扩展停用、卸载，或者 T3 窗口关掉、重载时自动去掉：
 
 | `host.tray` | 说明 |
 |---|---|
-| `set({ title?, tooltip?, icon?, template?, items?, popover? })` | 显示或更新图标。`title` 是图标右边的文字（最多 40 字）。`icon` 是扩展包 `assets` 里的 PNG 路径，或者扩展自己画的 PNG data URL（比如用 canvas 画带状态的标签）；当 2x 图显示（36×36 像素显示成 18 点），文件最大 64 KB，宽最多 512、高最多 64 像素。`template` 默认 `true`，按模板图跟着菜单栏变深浅色；自己画的彩色图要写 `false`。`title` 和 `icon` 至少要有一个。`items` 最多 60 项：`{ id, label, detail?, tooltip?, disabled?, separatorBefore? }`，`detail` 是第二行小字，`tooltip` 是悬停说明（最多 1000 字），`disabled` 的项可以当分组标题。`popover` 是 `{ width, height }`（宽 240–560、高 60–760），有它时点图标开关小窗、右键弹 `items` 的菜单；没有时点开就是菜单。小窗大小以最近一次 `set` 或 `resize` 为准，所以每次 `set` 都要带上当前大小 |
-| `Popover` | 组件：`h(host.tray.Popover, null, 内容)` 把内容画进小窗。内容还在 T3 的 React 树里，hooks、`host.agent` 照常用。小窗照搬 T3 窗口的样式表和主题（深浅色），页面背景透明，圆角、边框、背景色由扩展自己画；还没 `set` 过 `popover` 时什么都不画 |
+| `set({ title?, tooltip?, icon?, template?, status?, items?, popover? })` | 显示或更新图标。`icon` 是扩展包 `assets` 里的 PNG 路径，或者扩展自己画的 PNG data URL，文件最大 64 KB，宽最多 512、高最多 64 像素；也可以给 `{ onDark, onLight }` 两张（apiVersion 9），宿主按图标所在区域的深浅挑一张。`template` 默认 `true`：单色图，宿主按平台着色；彩色图要写 `false`。`status` 是 `{ color: "#rrggbb", text? }`（apiVersion 9，`text` 最多 40 字，要和 `icon` 一起用），宿主按平台画状态点和状态文字，不给或 `null` 是没有状态。`title` 是图标旁边的文字（最多 40 字），`title` 和 `icon` 至少要有一个。`tooltip` 是悬停说明（最多 1000 字）。`items` 最多 60 项：`{ id, label, detail?, tooltip?, disabled?, separatorBefore? }`，`detail` 是第二行小字，`tooltip` 是悬停说明（最多 1000 字），`disabled` 的项可以当分组标题。`popover` 是 `{ width, height }`（宽 240–560、高 60–760），有它时点图标开关小窗、右键弹 `items` 的菜单；没有时点开就是菜单。小窗大小以最近一次 `set` 或 `resize` 为准，所以每次 `set` 都要带上当前大小 |
+| `Popover` | 组件：`h(host.tray.Popover, null, 内容)` 把内容画进小窗。内容还在 T3 的 React 树里，hooks、`host.agent` 照常用。小窗照搬 T3 窗口的样式表和主题（深浅色），页面背景透明，圆角、边框、背景色由扩展自己画；还没 `set` 过 `popover` 时什么都不画。小窗收起时也照常排版（打开时大小已经对了），所以里面不要放一直在动的动画 |
 | `usePopover()` | React hook：`{ open, close({ focusWindow? }), resize({ width, height }) }`。`open` 是小窗现在是否打开；`close({ focusWindow: true })` 收起后把 T3 窗口提到前面（打开会话时用）。小窗失焦或按 Esc 会收起（扩展处理了 Esc 并 `preventDefault` 时不收） |
 | `onSelect(fn)` | 点菜单项时先把 T3 窗口提到前面，再调 `fn(itemId)`。返回取消函数，停用时自动取消 |
 | `clear()` | 去掉图标和小窗 |
+| `features` | 这个平台上图标怎么显示（apiVersion 9）：`{ platform: "macos" \| "windows", inlineText }`。`inlineText` 为 `false` 时 `title`、`status.text` 不显示在图标旁边，要紧的信息放进小窗或菜单。不是桌面版时是 `null` |
+
+各平台上的样子（宿主按平台画，扩展不用分开写）：
+- macOS：图标在菜单栏，按 2x 图显示（高 36 像素显示成 18 点），`title` 在图标右边；`status` 是图标右下角的状态点，`text` 是旁边同色的胶囊。小窗开在图标下面。
+- Windows：图标在任务栏的通知区域（可能先被收进 ^ 溢出区），按屏幕缩放画成 16 像素 × 缩放的方块：宽图取左边一块，单色图按任务栏深浅涂白或黑，`status` 是右下角的状态点。图标旁边放不下字：`status.text`（没有时是 `title`）放到悬停说明的第一行。小窗开在任务栏那一边，图标在溢出区里时开在鼠标旁边。
 
 小窗里的键盘事件在小窗自己的 `document` 上（用组件里元素的 `ownerDocument` 拿到）。菜单栏只在窗口里的宿主活着时更新：T3 窗口关掉后图标也跟着去掉，重新打开窗口时扩展再 `set` 一次。
 

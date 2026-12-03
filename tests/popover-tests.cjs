@@ -61,7 +61,7 @@ function fakeDoc() {
 }
 
 function loadTray({ bridge, main, opened, observers }) {
-  const src = fs.readFileSync(path.join(ROOT, "host", "tray.js"), "utf8");
+  const src = ["tray-icon.js", "tray.js"].map((f) => fs.readFileSync(path.join(ROOT, "host", f), "utf8")).join("\n");
   const React = { useSyncExternalStore: (sub, get) => (sub(() => {}), get()), useMemo: (fn) => fn() };
   const bind = { portal: (children, root) => ({ portal: children, root }) };
   const window = {
@@ -90,7 +90,7 @@ module.exports = (test) => {
   test("弹出小窗（主进程）：只放行带一次性口令的 about:blank，子窗不受信任，做成面板摆在图标下面，失焦、关窗都是收起", () => {
     const { electron, log, trays, sender, popover } = fakeElectron();
     const distrusted = [];
-    const m = trayMain.createTrays(electron, (wc) => distrusted.push(wc));
+    const m = trayMain.createTrays(electron, (wc) => distrusted.push(wc), "darwin");
     const w1 = sender(1);
     m.intercept(w1);
     w1.setWindowOpenHandler(() => ({ action: "allow" })); // T3 自己的规则：这里假设它什么都放行
@@ -119,6 +119,7 @@ module.exports = (test) => {
     w1.emit("did-create-window", win, BLANK("bar", openToken));
     assert(distrusted.includes(win.webContents), "小窗不能用宿主的 IPC");
     assert.deepEqual(win.webContents.handler(), { action: "deny" }, "小窗自己不能再开窗口");
+    assert.equal(win.webContents.throttling, false, "关着时也排版：打开前大小就对了，打开后不跳");
     assert.equal(m.set(w1, "bar", { icon: PNG, popover: { width: 360, height: 400 } }).openToken, undefined, "小窗在了就不再发口令");
     const stray = popover();
     w1.emit("did-create-window", stray, BLANK("bar", openToken));
@@ -126,7 +127,7 @@ module.exports = (test) => {
 
     trays[0].emit("click");
     assert(win.visible);
-    assert.deepEqual(win.bounds, { x: 1074, y: 30, width: 360, height: 400 }, "图标正下方，右边不出屏幕");
+    assert.deepEqual(win.bounds, { x: 1074, y: 31, width: 360, height: 400 }, "图标正下方（离菜单栏留 6），右边不出屏幕");
     assert.deepEqual(w1.sent.at(-1), ["t3x:tray:popover", "bar", true]);
     assert.deepEqual(win.allSpaces, [true, { visibleOnFullScreen: true, skipTransformProcessType: true }], "不能让 Electron 藏 Dock：T3 会丢掉菜单栏");
     trays[0].emit("click");
@@ -193,9 +194,16 @@ module.exports = (test) => {
     main.head.appendChild(main.createElement("meta"));
     const calls = [];
     let onPopover = null;
+    let onEnv = null;
     const bridge = {
       tray: {
-        set: async (id, spec) => (calls.push(["set", id, spec.popover ?? null, spec.icon?.slice(0, 22) ?? null]), spec.popover ? { openToken: TOKEN } : {}),
+        env: async () => ({ platform: "macos", dark: true, scale: 2 }),
+        onEnv: (fn) => (onEnv = fn),
+        set: async (id, spec) => {
+          calls.push(["set", id, spec.popover ?? null, spec.icon?.slice(0, 22) ?? null]);
+          if (spec.title === "bad") throw new Error("t3x: title 不对");
+          return spec.popover ? { openToken: TOKEN } : {};
+        },
         clear: async (id) => calls.push(["clear", id]),
         popover: async (id, open, opts) => calls.push(["popover", id, open, opts ?? null]),
         resize: async (id, size) => calls.push(["resize", id, size]),
@@ -251,6 +259,14 @@ module.exports = (test) => {
     assert.deepEqual(calls.at(-1), ["popover", "bar", false, { focusWindow: true }]);
     await api.usePopover().resize({ width: 360, height: 300 });
     assert.deepEqual(calls.at(-1), ["resize", "bar", { width: 360, height: 300 }]);
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    onEnv({ platform: "macos", dark: false, scale: 2 });
+    await tick();
+    assert.deepEqual(calls.at(-1).slice(0, 3), ["set", "bar", { width: 360, height: 300 }], "环境变了重画：带上 resize 后的大小，不缩回去");
+    await assert.rejects(api.set({ icon: "icon.png", title: "bad", popover: { width: 360, height: 500 } }), /title 不对/);
+    onEnv({ platform: "macos", dark: true, scale: 2 });
+    await tick();
+    assert.deepEqual(calls.at(-1).slice(0, 3), ["set", "bar", { width: 360, height: 300 }], "主进程拒收的不重试：按上一份收下的重画");
 
     await api.set({ icon: PNG, template: false, popover: { width: 360, height: 400 } });
     assert.equal(opened.length, 1, "小窗开着就不重开");

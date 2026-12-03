@@ -76,16 +76,33 @@ function repoMeta({ owner, repo }) {
 /**
  * 找要装的提交：地址里指定了分支或标签就用它，否则用最新 Release，没有 Release 用默认分支。
  * 同时取仓库 ID：仓库改名或旧名被别人占用时，检查更新靠它认出不是原来那个仓库。
+ * 桌面版在主进程里读 github.com 的网页和 git 地址（github-main.cjs），不占 API 的访问次数；浏览器里打开的 T3 没有主进程，走 API。
  */
 async function resolveGithub(target) {
   // 只收不带 / 的分支或标签名：提交号、refs/pull/N/head、main~1 这类写法能取到 fork 或 PR 里的代码，弹窗却会显示成上游仓库。
   // shortcut: 名字带 / 的分支或标签不支持，有人需要时改成按 git/refs 接口逐个核实。
   if (target.ref && (!/^[A-Za-z0-9._-]{1,100}$/.test(target.ref) || /^[0-9a-f]{7,40}$/i.test(target.ref))) throw new Error(L("只支持不带 / 的分支名或标签名，不能填提交号", "Enter a branch or tag name without slashes. Commit SHAs are unsupported."));
+  const r = serverBridge?.github ? await resolveViaMain(target) : await resolveViaApi(target);
+  if (!Number.isSafeInteger(r?.repoId) || !t3xParseGithub(`https://github.com/${r.owner}/${r.repo}`)) throw new Error(L("GitHub 没有返回有效的仓库信息", "GitHub didn’t return valid repository information"));
+  // 社区卡片和检查更新都带着预期的仓库 ID：名字被别的仓库占用时，在下载前就停下。
+  if (target.repoId != null && r.repoId !== target.repoId) throw new Error(L(`${target.owner}/${target.repo} 已经不是原来那个仓库（可能改了名，旧名被别人用了）`, `${target.owner}/${target.repo} now points to a different repository. The original may have been renamed and its old name reused.`));
+  if (typeof r.sha !== "string" || !/^[0-9a-f]{40}$/.test(r.sha)) throw new Error(L("GitHub 没有返回有效的提交", "GitHub didn’t return a valid commit"));
+  return { sha: r.sha, ref: r.ref ?? "默认分支", repoId: r.repoId, owner: r.owner, repo: r.repo };
+}
+
+async function resolveViaMain(target) {
+  try {
+    return await serverBridge.github.resolve(target.owner, target.repo, target.ref ?? null);
+  } catch (error) {
+    throw new Error(String(error?.message ?? error).replace(/^Error invoking remote method '[^']*': (?:Error: )?(?:t3x: )?/, ""));
+  }
+}
+
+async function resolveViaApi(target) {
   const repo = await githubJson(`/repos/${target.owner}/${target.repo}`);
   const [owner, name] = String(repo?.full_name ?? "").split("/");
-  if (!Number.isSafeInteger(repo?.id) || !t3xParseGithub(`https://github.com/${owner}/${name}`)) throw new Error(L("GitHub 没有返回有效的仓库信息", "GitHub didn’t return valid repository information"));
-  // 社区卡片和检查更新都带着预期的仓库 ID：名字被别的仓库占用时，在下载前就停下。
-  if (target.repoId != null && repo.id !== target.repoId) throw new Error(L(`${target.owner}/${target.repo} 已经不是原来那个仓库（可能改了名，旧名被别人用了）`, `${target.owner}/${target.repo} now points to a different repository. The original may have been renamed and its old name reused.`));
+  // 名字不对、仓库 ID 和预期不符时不再往下查（省访问次数），由 resolveGithub 统一报错
+  if (!t3xParseGithub(`https://github.com/${owner}/${name}`) || (target.repoId != null && repo?.id !== target.repoId)) return { repoId: repo?.id, owner, repo: name };
   let ref = target.ref;
   if (!ref) {
     try {
@@ -97,8 +114,7 @@ async function resolveGithub(target) {
   }
   // 这个媒体类型只返回 40 位 SHA，不带 diff：大提交的 JSON 可能超过下载上限。
   const sha = (await githubFetch(`/repos/${owner}/${name}/commits/${encodeURIComponent(ref ?? "HEAD")}`, "application/vnd.github.sha")).trim();
-  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(L("GitHub 没有返回有效的提交", "GitHub didn’t return a valid commit"));
-  return { sha, ref: ref ?? "默认分支", repoId: repo.id, owner, repo: name };
+  return { repoId: repo?.id, owner, repo: name, ref, sha };
 }
 
 /** 下载 GitHub 仓库里的扩展，文件地址都固定到同一个提交。 */

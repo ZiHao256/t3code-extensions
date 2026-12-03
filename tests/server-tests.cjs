@@ -6,12 +6,15 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const pure = require("../host/pure.js");
+const { pathToFileURL } = require("node:url");
 const serverMain = require("../host/server-main.cjs");
 
 const ROOT = path.join(__dirname, "..");
 const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const quiet = { info() {}, error() {} };
+// Windows：删掉正被后台宿主监视（fs.watch）的目录后，libuv 关不掉那个监视，测试跑完进程退不出。运行中的 T3 不会删这个目录，只有测试会；临时目录留给系统清理
+const cleanup = (dir) => process.platform === "win32" || fs.rmSync(dir, { recursive: true, force: true });
 
 module.exports = (test) => {
   test("后台扩展清单", () => {
@@ -27,9 +30,9 @@ module.exports = (test) => {
   });
 
   test("主进程落盘：校验输入、按内容命名、清理旧版本、卸载删数据", () => {
-    assert.equal(serverMain.serverDir({}, "/Users/u", false), "/Users/u/.t3/userdata/t3x-server");
-    assert.equal(serverMain.serverDir({}, "/Users/u", true), "/Users/u/.t3/dev/t3x-server");
-    assert.equal(serverMain.serverDir({ T3CODE_HOME: " /tmp/h " }, "/Users/u", true), "/tmp/h/userdata/t3x-server"); // 和 T3 一样：设了 T3CODE_HOME 就不用 dev
+    assert.equal(serverMain.serverDir({}, "/Users/u", false), path.join("/Users/u", ".t3", "userdata", "t3x-server"));
+    assert.equal(serverMain.serverDir({}, "/Users/u", true), path.join("/Users/u", ".t3", "dev", "t3x-server"));
+    assert.equal(serverMain.serverDir({ T3CODE_HOME: " /tmp/h " }, "/Users/u", true), path.join("/tmp/h", "userdata", "t3x-server")); // 和 T3 一样：设了 T3CODE_HOME 就不用 dev
     const dir = tmp("t3x-main-");
     try {
       for (const bad of [null, { installed: ["../x"], extensions: [] }, { installed: ["a1"], extensions: [{ id: "b1", version: "1", code: "" }] }, { installed: ["a1"], extensions: [{ id: "a1", version: "1", code: 1 }] }, { installed: ["a1"], extensions: [{ id: "a1", version: "1", code: "x".repeat((5 << 20) + 1) }] }]) {
@@ -78,7 +81,7 @@ module.exports = (test) => {
   });
 
   test("后台宿主：加载扩展、接手额度、规整窗口、出错和哈希不符", async () => {
-    const { t3xCreateServerHost } = await import(path.join(ROOT, "host", "server.mjs"));
+    const { t3xCreateServerHost } = await import(pathToFileURL(path.join(ROOT, "host", "server.mjs")).href);
     const dir = tmp("t3x-host-");
     try {
       const good = `export function activate(t3x) {
@@ -149,14 +152,14 @@ module.exports = (test) => {
       await host.reload();
       assert.match(host.status().good.error, /不支持的额度来源/);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      cleanup(dir);
     }
     const none = t3xCreateServerHost({ dir: undefined, log: quiet });
     assert.equal(await none.hasSource("antigravity"), false, "没有 T3X_SERVER_DIR（官方 app 启动的后台）时什么都不加载");
   });
 
   test("readUsage 的结果记着来源：来源换掉后 resultCurrent 为 false", async () => {
-    const { t3xCreateServerHost } = await import(path.join(ROOT, "host", "server.mjs"));
+    const { t3xCreateServerHost } = await import(pathToFileURL(path.join(ROOT, "host", "server.mjs")).href);
     const dir = tmp("t3x-origin-");
     try {
       const code = (n) => `export function activate(t3x) { return t3x.usage.registerSource({ driver: "antigravity", read: () => ({ windows: [{ id: "w", label: "W", kind: "weekly", usedPercent: ${n} }] }) }); }`;
@@ -170,12 +173,12 @@ module.exports = (test) => {
       assert.equal(host.resultCurrent("antigravity", result), false, "升级换掉来源后，旧来源的结果不算");
       assert.equal(host.resultCurrent("antigravity", { windows: [] }), true, "不是 readUsage 给的一律算");
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      cleanup(dir);
     }
   });
 
   test("来源变了通知 provider；读的时候来源换了，结果作废（null）", async () => {
-    const { t3xCreateServerHost } = await import(path.join(ROOT, "host", "server.mjs"));
+    const { t3xCreateServerHost } = await import(pathToFileURL(path.join(ROOT, "host", "server.mjs")).href);
     const dir = tmp("t3x-src-");
     try {
       // read 等外面放行，用来造“读的时候停用了”
@@ -243,12 +246,12 @@ module.exports = (test) => {
       assert.notEqual(host.sourcesVersion(), v2, "加载失败也通知");
     } finally {
       delete globalThis.t3xRelease;
-      fs.rmSync(dir, { recursive: true, force: true });
+      cleanup(dir);
     }
   });
 
   test("额度窗口写上 modelIds（T3 0.1.12 exhaustedUsageWindow 里 Antigravity 的规则）、读取失败保留上一次的", async () => {
-    const { t3xCreateServerHost } = await import(path.join(ROOT, "host", "server.mjs"));
+    const { t3xCreateServerHost } = await import(pathToFileURL(path.join(ROOT, "host", "server.mjs")).href);
     const { routeUsage, mergeUsage } = t3xCreateServerHost({ dir: undefined, log: quiet });
     const models = ["gemini-3.1-pro", "gemini-3-flash", "gemini-argon-1", "claude-sonnet-4.6", "gpt-oss-120b", "fast", "ag/gemini-3.1-pro", "gemini-3.1-pro", " padded "].map((slug) => ({ slug }));
     const win = (id) => ({ id, label: id, kind: "weekly", usedPercent: 100 });
@@ -289,7 +292,7 @@ module.exports = (test) => {
   });
 
   test("调用通道（apiVersion 6）：主进程 → 后台 t3x.handle，界面语言，出错、停用和限制", async () => {
-    const { t3xCreateServerHost } = await import(path.join(ROOT, "host", "server.mjs"));
+    const { t3xCreateServerHost } = await import(pathToFileURL(path.join(ROOT, "host", "server.mjs")).href);
     const dir = tmp("t3x-rpc-");
     try {
       const code = `export function activate(t3x) {
@@ -330,17 +333,62 @@ module.exports = (test) => {
       serverMain.sync(dir, { installed: ["a1"], lang: "en", extensions: [] });
       await host.reload();
       await assert.rejects(serverMain.call(dir, "a1", "echo"), /没有在运行/);
-      // 后台没起来（没有 socket）
-      fs.rmSync(path.join(dir, "rpc.sock"));
+      // 后台没起来（没有 socket；Windows 上是没有写着 pipe 名字的 rpc.pipe）
+      const win = process.platform === "win32";
+      if (win) {
+        const file = path.join(dir, "rpc.pipe");
+        const info = JSON.parse(fs.readFileSync(file, "utf8"));
+        assert.match(info.name, /^\\\\\.\\pipe\\t3x-[0-9a-f-]{36}$/);
+        assert.equal(info.pid, process.pid, "记下的是后台自己的 pid");
+        for (const bad of ["\\\\.\\pipe\\other", JSON.stringify({ ...info, name: "\\\\.\\pipe\\other" }), JSON.stringify({ ...info, pid: 0 })]) {
+          fs.writeFileSync(file, bad);
+          await assert.rejects(serverMain.call(dir, "a1", "echo"), /rpc\.pipe 的内容不对/, bad);
+        }
+        // 写下名字的后台已经退了：这个名字别的用户也能开，不连
+        fs.writeFileSync(file, JSON.stringify({ ...info, pid: require("node:child_process").spawnSync(process.execPath, ["-e", ""]).pid }));
+        await assert.rejects(serverMain.call(dir, "a1", "echo"), /还没准备好/);
+      }
+      fs.rmSync(path.join(dir, win ? "rpc.pipe" : "rpc.sock"));
       await assert.rejects(serverMain.call(dir, "a1", "echo"), /还没准备好/);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      cleanup(dir);
     }
   });
 
-  test("调用通道：socket 和目录的归属", async () => {
+  if (process.platform === "win32") test("调用通道（Windows）：另一个后台还活着时不抢，它退了再接手", async () => {
+    const { spawn } = require("node:child_process");
+    const { t3xCreateServerHost } = await import(pathToFileURL(path.join(ROOT, "host", "server.mjs")).href);
+    const dir = tmp("t3x-pipe-");
+    const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+    try {
+      serverMain.sync(dir, { installed: ["a1"], extensions: [{ id: "a1", version: "1.0.0", code: `export function activate(t3x) { t3x.handle("who", () => "host"); }` }] });
+      const file = path.join(dir, "rpc.pipe");
+      // 内容坏了（比如旧版留下的）：照样开通道
+      fs.writeFileSync(file, "\\\\.\\pipe\\t3x-old");
+      const first = t3xCreateServerHost({ dir, log: quiet });
+      await first.start();
+      assert.equal(await serverMain.call(dir, "a1", "who"), "host");
+      const taken = JSON.stringify({ name: `\\\\.\\pipe\\t3x-${crypto.randomUUID()}`, pid: other.pid });
+      fs.writeFileSync(file, taken);
+      await t3xCreateServerHost({ dir, log: quiet, rpcRetryMs: 50 }).start();
+      assert.equal(fs.readFileSync(file, "utf8"), taken, "活着的后台登记的通道不能被换掉");
+      other.kill();
+      let got = null;
+      for (let i = 0; i < 40 && got !== "host"; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        got = await serverMain.call(dir, "a1", "who").catch(() => null);
+      }
+      assert.equal(got, "host", "原来的退了以后接手");
+    } finally {
+      other.kill();
+      cleanup(dir);
+    }
+  });
+
+  // Unix socket 和目录权限；Windows 上是随机名字的 named pipe，没有这些
+  if (process.platform !== "win32") test("调用通道：socket 和目录的归属", async () => {
     const net = require("node:net");
-    const { t3xCreateServerHost } = await import(path.join(ROOT, "host", "server.mjs"));
+    const { t3xCreateServerHost } = await import(pathToFileURL(path.join(ROOT, "host", "server.mjs")).href);
     const errors = [];
     const log = { info() {}, error: (...a) => errors.push(a.map(String).join(" ")) };
     const code = `export function activate(t3x) { t3x.handle("who", () => "host"); }`;
@@ -364,7 +412,7 @@ module.exports = (test) => {
       assert.equal(got, "host", "原来的退了以后接手");
       assert.equal(fs.statSync(sock).mode & 0o777, 0o600);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      cleanup(dir);
     }
 
     // 同名的普通文件不删；目录权限收紧

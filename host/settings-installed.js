@@ -183,7 +183,7 @@ function ExtensionCard({ ui, rec, scopeKeys, onOpenSettings, onMessage }) {
             ? h(ui.Badge, { variant: "secondary", size: "sm", title: L("可以用你的 agent 开会话、发消息", "Can start threads and send messages with your agents") }, "Agent")
             : null,
           hasTray(rec)
-            ? h(ui.Badge, { variant: "secondary", size: "sm", title: L("在 macOS 菜单栏放一个图标和菜单", "Adds an icon and menu to the macOS menu bar") }, L("菜单栏", "Menu bar"))
+            ? h(ui.Badge, { variant: "secondary", size: "sm", title: L("在菜单栏（Windows 上是任务栏的通知区域）放一个图标和菜单", "Adds an icon and menu to the menu bar (the notification area on Windows)") }, L("菜单栏", "Menu bar"))
             : null,
           hasT3(rec)
             ? h(ui.Badge, { variant: "secondary", size: "sm", title: L("直接读取 T3 的内部数据", "Reads T3’s internal data directly") }, L("T3 数据", "T3 data"))

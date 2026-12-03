@@ -1,12 +1,15 @@
-// apiVersion 7：host.tray 让扩展在 macOS 菜单栏放一个图标（manifest 要声明 permissions: ["tray"]），点开是原生菜单（items）
-// 或弹出小窗（popover）。图标、菜单由主进程画（tray-main.cjs），扩展 id 由宿主按调用方填。
+// apiVersion 7：host.tray 让扩展在菜单栏放一个图标（manifest 要声明 permissions: ["tray"]），点开是原生菜单（items）
+// 或弹出小窗（popover）。图标、菜单由主进程显示（tray-main.cjs），扩展 id 由宿主按调用方填。
+// 9 起 Windows 也能用（任务栏通知区域）：图标按平台画（tray-icon.js），主进程那边的环境（深浅色、缩放）变了就重画。
 // 弹出小窗：宿主 window.open 一个 about:blank 小窗（主进程把它做成菜单栏下面的面板），把 T3 窗口的样式和主题照搬过去，
 // 扩展的 React 组件经 host.tray.Popover 用 portal 画进去：还在 T3 的 React 树里，hooks、T3 的数据都照常能用。
 // 停用、卸载时宿主去掉图标和小窗，T3 窗口关掉、重载时主进程去掉。
 const hasTray = (rec) => rec.manifest.permissions?.includes("tray") === true;
 const traySelectListeners = new Map(); // 扩展 id -> Set<fn>
 const trayPopups = new Map(); // 扩展 id -> { win, root, open, stop, subs }
+const trayRedraws = new Map(); // 扩展 id -> 按上次的内容重画（图标环境变了时调）
 let trayHooked = false;
+let trayEnv = null; // 主进程给的图标环境 { platform, dark, scale }
 const PNG_URL_PREFIX = "data:image/png;base64,";
 const ipcText = (error) => String(error?.message ?? error).replace(/^Error invoking remote method '[^']*': (?:Error: )?(?:t3x: )?/, "");
 // 小窗的底：页面透明（圆角、阴影由扩展的内容画），样式表照搬 T3 的，这几条放最后盖过 T3 给 body 的背景
@@ -37,6 +40,10 @@ function hookTray(tray) {
         console.error(TAG, extId, "菜单栏点击处理出错", error);
       }
     }
+  });
+  tray.onEnv?.((env) => {
+    trayEnv = env;
+    for (const fn of [...trayRedraws.values()]) fn();
   });
   tray.onPopover?.((extId, open) => {
     const p = trayPopups.get(extId);
@@ -150,39 +157,73 @@ function trayApi(rec, life) {
     if (typeof url === "string" && url.startsWith(PNG_URL_PREFIX)) return url;
     throw new Error(L(`icon 要是扩展包里声明的 PNG 或 PNG 的 data URL：${String(icon).slice(0, 80)}`, `icon must be a PNG declared in the extension’s assets or a PNG data URL: ${String(icon).slice(0, 80)}`));
   };
+  // { onDark, onLight }：两张都要是能用的 PNG（缺一张时换了深浅才出错，这里就报）
+  const iconOf = (icon) => {
+    if (!icon || typeof icon !== "object") return iconUrl(icon);
+    const pair = { onDark: iconUrl(icon.onDark), onLight: iconUrl(icon.onLight) };
+    if (!pair.onDark || !pair.onLight) throw new Error(L("icon 的 onDark、onLight 都要给", "icon needs both onDark and onLight"));
+    return pair;
+  };
   let shown = false;
-  let op = 0; // set / clear 的序号：回执回来时已经有更新的操作，就不再开关本地小窗
+  let op = 0; // set / clear 的序号：图标画好、回执回来时已经有更新的操作，就不再往下走
+  let last = null; // 最近一次 set 的内容：图标环境变了时按它重画（主进程拒收的不算，退回上一份收下的）
+  let good = null;
+  const redraw = () => last && set(last).catch((error) => console.error(TAG, id, "重画菜单栏图标失败", error));
   // 同一个扩展的 Popover / usePopover 都用这两个
   const subscribe = subscribePopup(id);
   function Popover({ children }) {
     const root = React.useSyncExternalStore(subscribe, () => trayPopups.get(id)?.root ?? null);
     return root ? bind.portal(children, root) : null;
   }
-  return Object.freeze({
-    /**
-     * 显示或更新菜单栏图标：{ title?, tooltip?, icon?, template?（默认 true，按模板图跟着菜单栏深浅色）,
-     *   items?: [{ id, label, detail?, tooltip?, disabled?, separatorBefore? }], popover?: { width, height } }。
-     */
-    async set({ title, tooltip, icon, template, items, popover } = {}) {
-      const tray = bridge();
-      const url = iconUrl(icon);
-      hookTray(tray);
-      if (!shown) {
-        shown = true;
-        life.disposers.push(() => {
-          closePopup(id);
-          tray.clear(id).catch((error) => console.error(TAG, id, "去掉菜单栏图标失败", error));
-        });
-      }
-      const mine = ++op;
-      const res = await send(() => tray.set(id, { title, tooltip, icon: url, template, items, popover }));
+  /**
+   * 显示或更新菜单栏图标：{ title?, tooltip?, icon?（包里的 PNG、PNG 的 data URL，或 { onDark, onLight }）, template?（默认 true，单色图，宿主按平台着色）,
+   *   status?: { color, text? }（状态点和状态文字）, items?: [{ id, label, detail?, tooltip?, disabled?, separatorBefore? }], popover?: { width, height } }。
+   */
+  async function set(spec = {}) {
+    const { title, tooltip, icon, template, status, items, popover } = spec;
+    const tray = bridge();
+    const url = iconOf(icon);
+    const st = trayStatus(status);
+    if (st && !url) throw new Error(L("status 要和 icon 一起用", "status needs an icon"));
+    hookTray(tray);
+    if (!shown) {
+      shown = true;
+      trayRedraws.set(id, redraw);
+      life.disposers.push(() => {
+        if (trayRedraws.get(id) === redraw) trayRedraws.delete(id);
+        closePopup(id);
+        tray.clear(id).catch((error) => console.error(TAG, id, "去掉菜单栏图标失败", error));
+      });
+    }
+    const mine = ++op;
+    const mineSpec = (last = { ...spec }); // 自己的一份：resize 改大小时不动扩展的对象
+    if (!trayEnv) {
+      const env = await send(() => tray.env());
+      trayEnv ??= env; // 等的时候推送先到了：推送的更新
+    }
+    let res;
+    try {
+      const look = await trayLook({ title, tooltip, icon: url, template, status: st }, trayEnv);
       if (mine !== op || !life.alive) return;
-      if (popover) ensurePopup(id, popover, tray, res?.openToken);
-      else closePopup(id);
-    },
+      res = await send(() => tray.set(id, { ...look, items, popover }));
+    } catch (error) {
+      if (last === mineSpec) last = good;
+      throw error;
+    }
+    good = mineSpec;
+    if (mine !== op || !life.alive) return;
+    if (popover) ensurePopup(id, popover, tray, res?.openToken);
+    else closePopup(id);
+  }
+  const windows = serverBridge?.tray?.platform === "win32";
+  return Object.freeze({
+    /** 这个平台上图标怎么显示：{ platform: "macos" | "windows", inlineText（title、status.text 能不能显示在图标旁边） }；不是桌面版时 null。 */
+    features: serverBridge?.tray ? Object.freeze({ platform: windows ? "windows" : "macos", inlineText: !windows }) : null,
+    set,
     async clear() {
       const tray = bridge();
       op++;
+      last = null;
       closePopup(id);
       return send(() => tray.clear(id));
     },
@@ -211,7 +252,11 @@ function trayApi(rec, life) {
         () => ({
           open,
           close: (opts) => send(() => bridge().popover(id, false, { focusWindow: opts?.focusWindow === true })),
-          resize: (size) => send(() => bridge().resize(id, size)),
+          resize: (size) => {
+            // 重画时按 set 的内容再交一次：带上改过的大小，不缩回去
+            for (const s of new Set([last, good])) if (s?.popover && size && typeof size === "object") s.popover = { width: size.width, height: size.height };
+            return send(() => bridge().resize(id, size));
+          },
         }),
         [open],
       );

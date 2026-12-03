@@ -48,6 +48,9 @@ function fakeApp(app, version, id = "com.t3tools.t3code") {
 }
 
 module.exports = (test) => {
+  // 更新器的下载、解包和换包只有 macOS 版（tar、plutil、ditto）；Windows 版报不能自动更新，见 win-tests.cjs
+  const macTest = process.platform === "darwin" ? test : () => {};
+
   test("版本比较", () => {
     assert.equal(pure.t3xNewerVersion("0.5.0", "0.4.9"), true);
     assert.equal(pure.t3xNewerVersion("0.10.0", "0.9.0"), true, "按数字比，不按字符串");
@@ -61,7 +64,7 @@ module.exports = (test) => {
   const REL = { tag: "v0.5.0", sha: SHA };
   const SOURCE = `https://api.github.com/repositories/1471226568/tarball/${SHA}`;
 
-  test("自动更新：主进程按仓库 ID 和提交下载源码包，官方版不对时再下官方安装包", async () => {
+  macTest("自动更新：主进程按仓库 ID 和提交下载源码包，官方版不对时再下官方安装包", async () => {
     const dir = tmp("t3x-update-");
     try {
       const home = path.join(dir, "home");
@@ -121,7 +124,7 @@ module.exports = (test) => {
   const API = "https://api.github.com/repositories/1471226568";
   const RUNTIME = { hostArch: "arm64", appArch: "arm64", runningUnderArm64Translation: false };
 
-  test("自动更新：借用 T3 的更新状态，查新版、下载时推进度、确认安装时更新器报到了才退出 app", async () => {
+  macTest("自动更新：借用 T3 的更新状态，查新版、下载时推进度、确认安装时更新器报到了才退出 app", async () => {
     const dir = tmp("t3x-update-");
     try {
       const home = path.join(dir, "home");
@@ -223,7 +226,7 @@ module.exports = (test) => {
     }
   });
 
-  test("自动更新：查不到时状态不变、原因交给 T3；下载失败时可以重试", async () => {
+  macTest("自动更新：查不到时状态不变、原因交给 T3；下载失败时可以重试", async () => {
     const dir = tmp("t3x-update-");
     try {
       const home = path.join(dir, "home");
@@ -363,13 +366,15 @@ module.exports = (test) => {
     checkResult = { checked: true, state: { status: "up-to-date", errorContext: null } };
     await api.checkHostUpdate();
     assert.equal(line().text, "T3 Code Extensions 0.4.0 · 已是最新版[按钮]");
+    push({ status: "disabled", enabled: false, errorContext: null, message: "Windows 版暂不支持自动更新" });
+    assert.equal(line().text, "T3 Code Extensions 0.4.0 · 暂不支持自动更新", "不能自动更新时不给“检查更新”");
 
     lastResult = { ok: false, error: "官方安装包不是 T3 Code 0.1.13" };
     await api.bootHostUpdate();
     assert.deepEqual({ ...toasts.at(-1) }, { type: "error", title: "T3 Code Extensions 没有更新成功", description: "官方安装包不是 T3 Code 0.1.13" });
   });
 
-  test("自动更新：官方安装包不对时，连缓存里的那份一起删掉，下次重新下", () => {
+  macTest("自动更新：官方安装包不对时，连缓存里的那份一起删掉，下次重新下", () => {
     const { unpackOfficial } = require("../install.cjs");
     const { T3_VERSION } = require("../lib/patch.cjs");
     const dir = tmp("t3x-official-");
@@ -395,7 +400,7 @@ module.exports = (test) => {
     }
   });
 
-  test("自动更新：替换官方版，比新版还新或者换不了时不动它", () => {
+  macTest("自动更新：替换官方版，比新版还新或者换不了时不动它", () => {
     const { replaceOfficial } = require("../install.cjs");
     const dir = tmp("t3x-official-");
     try {

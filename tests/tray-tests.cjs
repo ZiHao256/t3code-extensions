@@ -12,9 +12,9 @@ const ROOT = path.join(__dirname, "..");
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const { png, PNG, BROKEN, fakeElectron } = require("./fake-electron.cjs");
 
-/** 单独求值 tray.js（宿主里和 core.js 等拼在一起）。 */
+/** 单独求值 tray-icon.js + tray.js（宿主里和 core.js 等拼在一起）。 */
 function loadTray(bridge) {
-  const src = fs.readFileSync(path.join(ROOT, "host", "tray.js"), "utf8");
+  const src = ["tray-icon.js", "tray.js"].map((f) => fs.readFileSync(path.join(ROOT, "host", f), "utf8")).join("\n");
   return new Function("serverBridge", "L", "TAG", `${src}\nreturn { trayApi, hasTray };`)(bridge, (zh) => zh, "[t3x]");
 }
 
@@ -160,7 +160,7 @@ module.exports = (test) => {
 
   test("菜单栏：每个窗口每个扩展一个图标，点击先提窗口再回给扩展，窗口关掉、重载时去掉", () => {
     const { electron, log, trays, sender } = fakeElectron();
-    const m = trayMain.createTrays(electron);
+    const m = trayMain.createTrays(electron, undefined, "darwin");
     const w1 = sender(1);
     const spec = { title: "1", icon: PNG, items: [{ id: "t1", label: "会话" }] };
     assert.throws(() => m.set(w1, "../x", spec), /扩展 id/);
@@ -258,23 +258,27 @@ module.exports = (test) => {
     const handled = [];
     const handlers = new Map();
     const intercepted = [];
+    const switches = [];
     const electron = {
-      app: { isPackaged: true, on: (ev) => intercepted.push(ev), whenReady: () => new Promise(() => {}) },
+      app: { isPackaged: true, on: (ev) => intercepted.push(ev), whenReady: () => new Promise(() => {}), commandLine: { appendSwitch: (s) => switches.push(s) } },
       ipcMain: { handle: (ch, fn) => (handled.push(ch), handlers.set(ch, fn)), removeHandler: (ch) => handlers.delete(ch) },
     };
-    const fakeProcess = { ...process, versions: { ...process.versions, electron: "44" }, type: "browser", env: {} };
+    // 不展开 process：展开会读一遍 stdin 等 getter，Windows 上 stdin 是管道时进程就退不出了
+    const fakeProcess = Object.create(process, { versions: { value: { ...process.versions, electron: "44" } }, type: { value: "browser" }, env: { value: {} } });
     new Function("require", "process", code)((m) => (m === "electron" ? electron : require(m)), fakeProcess);
     const invoked = [...preloadPatch.apply("").matchAll(/ipcRenderer\.invoke\("([^"]+)"/g)].map((x) => x[1]);
     assert(invoked.includes("t3x:tray:set") && invoked.includes("t3x:agent:replies"));
     assert.deepEqual(invoked.filter((ch) => !handled.includes(ch)), []);
     assert.equal(new Set(handled).size, handled.length, "同一个通道登记了两次");
     assert.deepEqual(intercepted, ["web-contents-created", "web-contents-created"], "要在窗口创建时接管 T3 推的更新状态、包上 window.open 规则");
+    assert.deepEqual(switches, process.platform === "win32" ? ["wm-window-animations-disabled"] : [], "Windows 上关掉透明小窗的显示动画");
     // T3 自己注册更新通道时（之后才注册）换成宿主的，但 T3 的处理先跑：沿用它的主窗口校验和参数校验；别的通道照旧
     const t3Calls = [];
     electron.ipcMain.handle("desktop:update-get-state", (event, raw) => (t3Calls.push([event, raw]), { status: "disabled" }));
     const state = await handlers.get("desktop:update-get-state")("ev", undefined);
     assert.deepEqual(t3Calls, [["ev", undefined]], "T3 自己的处理先跑");
-    assert.deepEqual([state.enabled, state.status, state.currentVersion], [true, "idle", require("../package.json").version], "返回的是宿主的状态");
+    const win = process.platform === "win32"; // Windows 版报不能自动更新
+    assert.deepEqual([state.enabled, state.status, state.currentVersion], [!win, win ? "disabled" : "idle", require("../package.json").version], "返回的是宿主的状态");
     electron.ipcMain.handle("desktop:update-get-state", () => Promise.reject(new Error("Rejected desktop:update-get-state from a sender that is not the app window.")));
     await assert.rejects(handlers.get("desktop:update-get-state")("ev"), /not the app window/, "T3 不认的发送方到不了宿主");
     const t3Other = () => "t3";
@@ -287,6 +291,7 @@ module.exports = (test) => {
     let select = null;
     const bridge = {
       tray: {
+        env: async () => ({ platform: "macos", dark: true, scale: 2 }),
         async set(id, spec) {
           calls.push(["set", id, spec]);
           if (spec.title === "bad") throw new Error("Error invoking remote method 't3x:tray:set': Error: t3x: title 需要是不超过 40 字的字符串");

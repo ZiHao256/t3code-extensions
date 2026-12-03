@@ -2,7 +2,7 @@
 
 # 安装与更新
 
-需要：`/Applications/T3 Code (Beta).app` 是官方 0.1.13（其他版本看 [README 里的对照表](../README.md#快速开始)），Node.js 22 以上。
+需要：`/Applications/T3 Code (Beta).app` 是官方 0.1.13（其他版本看 [README 里的对照表](../README.md#快速开始)），Node.js 22 以上。Windows 见[文末](#windows)。
 
 ## 让 agent 安装
 
@@ -39,3 +39,28 @@ node install.cjs uninstall           # 先退出应用
 - 以前放在 `local-pets/` 的本机宠物不再并入，到桌宠设置里“添加桌宠”重新上传。
 
 **从 T3 Code Enhancer 切换**：退出 Enhancer 后在旧仓库运行 `node macos.cjs uninstall`（会话在 `~/.t3`，不受影响），再在这里 `node install.cjs install`。两者可以并存，只是共用数据时同一时间只能开一个。
+
+## Windows
+
+只支持 x64。需要官方 T3 Code (Beta) 0.1.13 装在官方安装程序的默认位置 `%LOCALAPPDATA%\Programs\t3code`（装在别处时把那个目录作为 `install` 的最后一个参数）。在 PowerShell 里：
+
+```powershell
+node install.cjs install             # 和官方版共用 %USERPROFILE%\.t3，两者不能同时开
+node install.cjs install --isolated  # 独立数据（%APPDATA%\t3-extensions-profile）和端口 3775，可以和官方版同时开
+node install.cjs status
+node install.cjs uninstall           # 先退出应用
+```
+
+没装 Node.js 时，可以用官方 T3 自带的运行时代替 `node`：
+
+```powershell
+$env:ELECTRON_RUN_AS_NODE = 1
+& "$env:LOCALAPPDATA\Programs\t3code\T3 Code (Beta).exe" install.cjs install | Out-Host
+```
+
+装好的应用在 `%LOCALAPPDATA%\Programs\T3 Code Extensions`，开始菜单里有「T3 Code Extensions」。安装过程：复制官方版（不带它的卸载程序）→ 校验 exe 的官方签名 → 给 `resources` 里的 `app.asar`、`server.asar` 打补丁（同样先核对原始哈希、检查语法）。Windows 版 Electron 不校验 asar，exe 和它的签名不用动。
+
+和 macOS 版的区别：
+- 菜单栏图标（比如菜单栏会话的）在任务栏右下角的通知区域，第一次可能被收进 ^ 溢出区，可以拖到任务栏上；
+- 没有应用内更新，T3 的更新按钮那里显示 Updates unavailable。更新时退出应用，在仓库里 `git pull`，然后 `node install.cjs uninstall` 再 `install`（原来用 `--isolated` 的照样加上；卸载不删数据）；
+- T3 设置里让后台跑在 WSL 里时，后台扩展不加载（网页里的扩展照常）。
