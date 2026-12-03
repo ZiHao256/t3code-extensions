@@ -215,10 +215,10 @@ function trayApi(rec, life) {
     if (popover) ensurePopup(id, popover, tray, res?.openToken);
     else closePopup(id);
   }
-  const windows = serverBridge?.tray?.platform === "win32";
+  const platform = { win32: "windows", linux: "linux" }[serverBridge?.tray?.platform] ?? "macos";
   return Object.freeze({
-    /** 这个平台上图标怎么显示：{ platform: "macos" | "windows", inlineText（title、status.text 能不能显示在图标旁边） }；不是桌面版时 null。 */
-    features: serverBridge?.tray ? Object.freeze({ platform: windows ? "windows" : "macos", inlineText: !windows }) : null,
+    /** 这个平台上图标怎么显示：{ platform: "macos" | "windows" | "linux", inlineText（title、status.text 能不能显示在图标旁边，只有 macOS 能） }；不是桌面版时 null。 */
+    features: serverBridge?.tray ? Object.freeze({ platform, inlineText: platform === "macos" }) : null,
     set,
     async clear() {
       const tray = bridge();

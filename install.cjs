@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 // macOS：把官方 T3 Code（版本见 lib/patch.cjs 的 T3_VERSION）复制一份到 ~/Applications，打上扩展宿主补丁，本机重新签名。官方版不动。
-// Windows x64 见 lib/install-win.cjs（命令行同一套，在这里分派）。
+// Windows x64 见 lib/install-win.cjs，Linux（x64、arm64）见 lib/linux.cjs（命令行同一套，在这里分派）。
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
@@ -310,7 +310,7 @@ async function update(work, { official = DEFAULT_SOURCE, open = reopen, exitTime
   return result;
 }
 
-// 在命令行分派之前导出：lib/install-win.cjs 要用这里的 patchArchive
+// 在命令行分派之前导出：lib/install-win.cjs、lib/linux.cjs 要用这里的 patchArchive
 module.exports = { APP_NAME, BUNDLE_ID, ISOLATED_PORT, patchArchive, patchesFor, replaceOfficial, unpackOfficial, update, uuidOffsets, setExecutableUuid };
 
 if (require.main === module) {
@@ -319,16 +319,20 @@ if (require.main === module) {
     const isolated = args.includes("--isolated");
     const [command, source, ...extra] = args.filter((a) => a !== "--isolated");
     if (!command || command === "--help") {
-      const official = process.platform === "win32" ? "官方 T3 Code 的安装目录，默认 %LOCALAPPDATA%\\Programs\\t3code" : `官方 T3 Code.app，默认 ${DEFAULT_SOURCE}`;
+      const official = {
+        win32: "官方 T3 Code 的安装目录，默认 %LOCALAPPDATA%\\Programs\\t3code",
+        linux: "官方 T3 Code 的 .deb、.AppImage 或装好的目录，默认 /opt/T3 Code (Beta)",
+      }[process.platform] ?? `官方 T3 Code.app，默认 ${DEFAULT_SOURCE}`;
       console.log(`用法：node install.cjs install [--isolated] [${official}] | status | uninstall`);
     } else {
       const win = process.platform === "win32";
-      assert(process.platform === "darwin" || (win && process.arch === "x64"), "目前只支持 macOS 和 Windows x64");
+      const linux = process.platform === "linux";
+      assert(process.platform === "darwin" || (win && process.arch === "x64") || (linux && ["x64", "arm64"].includes(process.arch)), "目前只支持 macOS、Windows x64 和 Linux（x64、arm64）");
       assert(win || process.getuid() !== 0, "请用桌面用户运行，不要 sudo");
       // update、official 由自动更新调用（host/update-main.cjs），参数是下载目录；official 只有 Windows 有（用官方安装程序升级官方版）
       assert(extra.length === 0 && (command === "install" || ((command === "update" || command === "official") && source && !isolated) || (source === undefined && !isolated)), "参数不正确");
       assert(win || command !== "official", "只有 Windows 版用得到");
-      const impl = win ? require("./lib/install-win.cjs") : { install, status, uninstall, update };
+      const impl = win ? require("./lib/install-win.cjs") : linux ? require("./lib/linux.cjs") : { install, status, uninstall, update };
       if (command === "install") impl.install(source, isolated);
       else if (command === "official") impl.official(path.resolve(source));
       else if (command === "update") {

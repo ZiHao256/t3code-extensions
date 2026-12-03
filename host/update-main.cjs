@@ -8,6 +8,7 @@
 // 下次启动时窗口里的宿主读出来提示（见 self-update.js）。
 // Windows：官方包是安装程序，要换官方版时先跑新版的 install.cjs official 静默装上（在更新器起来之前）；更新器用官方版的 exe 跑，
 // 因为要换掉的安装目录里的 exe 开着时目录挪不走（见 lib/install-win.cjs）。
+// Linux：官方包用 AppImage（官方更新清单里只有它；没有分块索引，不差量），更新器从它做新版，/opt 里的官方版不动（见 lib/linux.cjs）。
 const t3xUpdateMain = (() => {
   const fs = require("node:fs");
   const path = require("node:path");
@@ -27,6 +28,7 @@ const t3xUpdateMain = (() => {
   const NAME_RE = /^[A-Za-z0-9._-]{1,100}$/;
   const OFFICIAL_APP = "/Applications/T3 Code (Beta).app"; // 和 install.cjs 的 DEFAULT_SOURCE 一致
   const OFFICIAL_EXE = "T3 Code (Beta).exe"; // Windows，和 lib/install-win.cjs 一致
+  const OFFICIAL_LINUX = "/opt/T3 Code (Beta)"; // 官方 deb 装的位置，和 lib/linux.cjs 的 DEFAULT_SOURCE 一致
   const OFFICIAL_RELEASES = "https://github.com/pingdotgg/t3code/releases/download";
   const TAR = process.platform === "win32" ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "/usr/bin/tar"; // bsdtar：默认拒绝绝对路径和 ..
   const TAG_RE = /^v\d{1,4}\.\d{1,4}\.\d{1,4}$/;
@@ -44,10 +46,20 @@ const t3xUpdateMain = (() => {
     install: "desktop:update-install",
     channel: "desktop:update-set-channel",
   };
-  // Windows 的和 lib/install-win.cjs 的 CACHE_DIR 一致
-  const cacheDir = (home, platform = process.platform) => (platform === "win32" ? path.join(home, "AppData", "Local", "t3code-extensions") : path.join(home, "Library", "Caches", "t3code-extensions"));
-  // 官方包：macOS 是 zip（解开就是 app），Windows 只有安装程序（只支持 x64）
-  const officialFile = (version, arch, platform = process.platform) => (platform === "win32" ? `T3-Code-${version}-x64.exe` : `T3-Code-${version}-${arch === "arm64" ? "arm64" : "x64"}.zip`);
+  // 和 lib/install-win.cjs 的 CACHE_DIR、lib/linux.cjs 的 paths().cacheDir 一致
+  const cacheDir = (home, platform = process.platform) => {
+    if (platform === "win32") return path.join(home, "AppData", "Local", "t3code-extensions");
+    if (platform !== "linux") return path.join(home, "Library", "Caches", "t3code-extensions");
+    const xdg = process.env.XDG_CACHE_HOME?.trim();
+    return path.join(xdg && path.isAbsolute(xdg) ? xdg : path.join(home, ".cache"), "t3code-extensions");
+  };
+  // 官方包（缓存里的名字，带版本）：macOS 是 zip（解开就是 app），Windows 只有安装程序（只支持 x64），Linux 是 AppImage
+  const linuxArch = (arch) => (arch === "arm64" ? "arm64" : "x86_64");
+  const officialFile = (version, arch, platform = process.platform) =>
+    platform === "win32" ? `T3-Code-${version}-x64.exe` : platform === "linux" ? `T3-Code-${version}-${linuxArch(arch)}.AppImage` : `T3-Code-${version}-${arch === "arm64" ? "arm64" : "x64"}.zip`;
+  // 官方 Release 里的文件名：Linux 的 AppImage 不带版本
+  const officialAsset = (version, arch, platform) => (platform === "linux" ? `T3-Code-${linuxArch(arch)}.AppImage` : officialFile(version, arch, platform));
+  const manifestName = (arch, platform) => ({ win32: "latest.yml", linux: arch === "arm64" ? "latest-linux-arm64.yml" : "latest-linux.yml" })[platform] ?? "latest-mac.yml";
   // 官方 T3 自己的更新器（electron-updater）留下的包，差量下载时也能当旧包
   const officialUpdaterCache = (home, platform) => (platform === "win32" ? path.join(home, "AppData", "Local", "t3code-updater", "installer.exe") : path.join(home, "Library", "Caches", "t3code-updater", "update.zip"));
   const fail = (msg) => {
@@ -97,14 +109,14 @@ const t3xUpdateMain = (() => {
   }
 
   /**
-   * Windows 官方版的版本号：读它 app.asar 里的 package.json；没装、读不了返回 null。
+   * Windows、Linux 官方版的版本号：读 dir 里 app.asar 的 package.json；没装（没有 exe）、读不了返回 null。
    * 自己解 asar 头（original-fs，读完就关）：主进程的 fs 打开过的 asar 会一直开着，官方安装程序就换不掉那个文件了。
    */
-  function officialVersionWin(dir) {
+  function officialVersionAsar(dir, exe = OFFICIAL_EXE) {
     const ofs = process.versions.electron ? require("original-fs") : fs;
     let fd;
     try {
-      if (!fs.existsSync(path.join(dir, OFFICIAL_EXE))) return null;
+      if (!fs.existsSync(path.join(dir, exe))) return null;
       fd = ofs.openSync(path.join(dir, "resources", "app.asar"), "r");
       const size = ofs.fstatSync(fd).size;
       // 先核对长度再分配：文件坏了也不会按头里写的长度要一大块内存
@@ -163,15 +175,16 @@ const t3xUpdateMain = (() => {
    */
   async function fetchOfficial({ fetch, home, platform, arch, official, version, root, file, progress }) {
     const name = officialFile(version, arch, platform);
+    const asset = officialAsset(version, arch, platform);
     const cached = path.join(root, name);
     const dir = `${OFFICIAL_RELEASES}/v${version}`;
-    const expected = D.manifestEntry((await fetchBytes(fetch, `${dir}/${platform === "win32" ? "latest.yml" : "latest-mac.yml"}`, MAX.meta)).toString("utf8"), name);
-    if (expected.size > MAX.official) fail(`${name} 超过 ${MAX.official >> 20} MB`);
+    const expected = D.manifestEntry((await fetchBytes(fetch, `${dir}/${manifestName(arch, platform)}`, MAX.meta)).toString("utf8"), asset);
+    if (expected.size > MAX.official) fail(`${asset} 超过 ${MAX.official >> 20} MB`);
     if (fs.existsSync(cached)) {
       if ((await D.sha512(cached)) === expected.sha512) return fs.linkSync(cached, file);
       fs.rmSync(cached, { force: true }); // 坏了，或者不是这一版
     }
-    await getOfficial({ fetch, home, platform, arch, official, version, root, file, progress, name, dir, expected });
+    await getOfficial({ fetch, home, platform, arch, official, version, root, file, progress, asset, dir, expected });
     // 先放新的再清旧的；留不下来也不影响这次安装
     try {
       fs.linkSync(file, cached);
@@ -182,24 +195,25 @@ const t3xUpdateMain = (() => {
     }
   }
 
-  async function getOfficial({ fetch, home, platform, arch, official, version, root, file, progress, name, dir, expected }) {
-    const old = oldPackage({ home, platform, arch, official, version, root });
+  async function getOfficial({ fetch, home, platform, arch, official, version, root, file, progress, asset, dir, expected }) {
+    // shortcut: 官方的 Linux 包（0.1.13）没有 .blockmap，不试差量；官方哪天发了再去掉这个判断
+    const old = platform === "linux" ? null : oldPackage({ home, platform, arch, official, version, root });
     if (old) {
       try {
-        const oldMap = D.readBlockmap(await fetchBytes(fetch, `${OFFICIAL_RELEASES}/v${old.version}/${officialFile(old.version, arch, platform)}.blockmap`, MAX.meta), MAX.blockmap);
-        const newMap = D.readBlockmap(await fetchBytes(fetch, `${dir}/${name}.blockmap`, MAX.meta), MAX.blockmap);
+        const oldMap = D.readBlockmap(await fetchBytes(fetch, `${OFFICIAL_RELEASES}/v${old.version}/${officialAsset(old.version, arch, platform)}.blockmap`, MAX.meta), MAX.blockmap);
+        const newMap = D.readBlockmap(await fetchBytes(fetch, `${dir}/${asset}.blockmap`, MAX.meta), MAX.blockmap);
         if (oldMap.total !== fs.statSync(old.file).size || newMap.total !== expected.size) fail("分块索引和包的大小对不上");
-        await D.assemble({ fetch, url: `${dir}/${name}`, file, base: old.file, ops: D.plan(oldMap, newMap), onProgress: progress });
+        await D.assemble({ fetch, url: `${dir}/${asset}`, file, base: old.file, ops: D.plan(oldMap, newMap), onProgress: progress });
         if ((await D.sha512(file)) === expected.sha512) return;
         fail("拼出来的包校验不对");
       } catch (error) {
         console.error(`t3x: 官方包没能差量下载（${errorText(error)}），改下整包`);
       }
     }
-    await download(fetch, `${dir}/${name}`, file, MAX.official, progress);
+    await download(fetch, `${dir}/${asset}`, file, MAX.official, progress);
     if ((await D.sha512(file)) !== expected.sha512) {
       fs.rmSync(file, { force: true });
-      fail(`下载的 ${name} 校验不对`);
+      fail(`下载的 ${asset} 校验不对`);
     }
   }
 
@@ -251,7 +265,7 @@ const t3xUpdateMain = (() => {
       const v = pkg.t3Version;
       // Windows 的官方包是安装程序，只能拿来把官方版升上去：官方版比要的还新时用不上
       if (platform === "win32" && official && newer(official, v)) fail(`官方 T3 Code 已经是 ${official}，比这一版针对的 ${v} 新，暂时没法自动更新`);
-      const file = path.join(work, platform === "win32" ? "official.exe" : "official.zip");
+      const file = path.join(work, `official.${{ win32: "exe", linux: "AppImage" }[platform] ?? "zip"}`);
       await fetchOfficial({ fetch, home, platform, arch, official, version: v, root, file, progress: (got, total) => progress({ step: "official", version: v, got, total }) });
     }
     return { work, args: [path.join(src, "install.cjs"), "update", work] };
@@ -476,7 +490,7 @@ const t3xUpdateMain = (() => {
       home,
       arch: process.arch,
       platform: process.platform,
-      official: win ? officialVersionWin(officialDirWin()) : officialVersion(),
+      official: win ? officialVersionAsar(officialDirWin()) : process.platform === "linux" ? officialVersionAsar(OFFICIAL_LINUX, "t3code") : officialVersion(),
       execPath: win ? path.join(officialDirWin(), OFFICIAL_EXE) : process.execPath,
       selfExec: process.execPath,
       spawn,
@@ -513,7 +527,7 @@ const t3xUpdateMain = (() => {
     electron.ipcMain.handle("t3x:update:result", guard(() => takeResult(home)));
   }
 
-  return { cacheDir, officialFile, officialVersionWin, prepare, createUpdater, takeResult, install };
+  return { cacheDir, officialFile, officialVersionAsar, prepare, createUpdater, takeResult, install };
 })();
 if (process.versions.electron && process.type === "browser") t3xUpdateMain.install(require("electron"), t3xServerMain.guard, t3xHostVersion);
 // @node-only

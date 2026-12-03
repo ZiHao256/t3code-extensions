@@ -397,7 +397,8 @@ module.exports = (test) => {
       serverMain.sync(dir, { installed: ["a1"], extensions: [{ id: "a1", version: "1.0.0", code }] });
       // 另一个后台正占着 socket：不抢，它退了再接手
       const sock = path.join(dir, "rpc.sock");
-      const other = net.createServer((c) => c.end(`${JSON.stringify({ ok: true, result: "other" })}\n`));
+      // 探测连接被那边先断开时，Linux 上这边的连接会报 ECONNRESET：假服务器不管
+      const other = net.createServer((c) => c.on("error", () => {}).end(`${JSON.stringify({ ok: true, result: "other" })}\n`));
       await new Promise((r) => other.listen(sock, r));
       const host = t3xCreateServerHost({ dir, log, rpcRetryMs: 50 });
       await host.start();

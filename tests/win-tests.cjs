@@ -99,11 +99,11 @@ module.exports = (test) => {
     try {
       fs.mkdirSync(path.join(dir, "resources"));
       fakeAsar(path.join(dir, "resources", "app.asar"), { "apps/x.js": "x", "package.json": JSON.stringify({ name: "t3", version: "0.1.13" }) });
-      assert.equal(updateMain.officialVersionWin(dir), null, "没有官方 exe：当没装");
+      assert.equal(updateMain.officialVersionAsar(dir), null, "没有官方 exe：当没装");
       fs.writeFileSync(path.join(dir, "T3 Code (Beta).exe"), "");
-      assert.equal(updateMain.officialVersionWin(dir), "0.1.13");
+      assert.equal(updateMain.officialVersionAsar(dir), "0.1.13");
       fs.writeFileSync(path.join(dir, "resources", "app.asar"), "bad");
-      assert.equal(updateMain.officialVersionWin(dir), null, "读不了当没装");
+      assert.equal(updateMain.officialVersionAsar(dir), null, "读不了当没装");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

@@ -1,6 +1,7 @@
 /* T3X_TRAY_PLATFORM_V1 */
 // 追加到 T3 Electron 主进程（main.cjs）末尾，接在 server-main.cjs 后面、tray-main.cjs 前面（apiVersion 9）：
-// 菜单栏图标的平台差异放在宿主里，扩展用同一套 host.tray：macOS 是屏幕顶上的菜单栏，Windows 是任务栏的通知区域（任务栏可以在四条边上）。
+// 菜单栏图标的平台差异放在宿主里，扩展用同一套 host.tray：macOS 是屏幕顶上的菜单栏，Windows 是任务栏的通知区域（任务栏可以在四条边上），
+// Linux 是桌面环境的托盘（StatusNotifierItem；GNOME 要装 AppIndicator 扩展），拿不到图标位置，小窗摆在鼠标旁边。
 //   弹出小窗的窗口样式和摆放（tray-main.cjs 用）；图标所在区域的深浅色和缩放（窗口里的宿主按它画图标，见 tray-icon.js），变了推给窗口。
 const t3xTrayPlatform = (() => {
   const GAP = 6;
@@ -49,13 +50,15 @@ const t3xTrayPlatform = (() => {
   }
 
   /**
-   * 图标所在区域：{ platform: "macos" | "windows", dark, scale }。T3 会把 nativeTheme.themeSource 设成它自己的主题，
+   * 图标所在区域：{ platform: "macos" | "windows" | "linux", dark, scale }。T3 会把 nativeTheme.themeSource 设成它自己的主题，
    * 所以不看 shouldUseDarkColors：macOS 读系统外观，Windows 读系统（任务栏）的深浅色，和应用的深浅色分开。
-   * scale：Windows 的托盘图标按主屏缩放取 16 像素 × scale 的图；macOS 一律按 2x 画。
+   * scale：Windows 的托盘图标按主屏缩放取 16 像素 × scale 的图；macOS 一律按 2x 画；Linux 给 32 像素，由托盘缩到面板的大小。
    * shortcut: macOS 26 起菜单栏透明、图标颜色跟着壁纸，这里只按系统外观算；要更准得读菜单栏的实际外观。
+   * shortcut: Linux 读不到面板的深浅色，按深色算（GNOME 的顶栏一直是深色）；KDE 等浅色面板上单色图标会看不清。
    */
   function trayEnv(electron, platform) {
     if (platform === "darwin") return { platform: "macos", dark: electron.systemPreferences.getUserDefault("AppleInterfaceStyle", "string") === "Dark", scale: 2 };
+    if (platform === "linux") return { platform: "linux", dark: true, scale: 2 };
     return { platform: "windows", dark: electron.nativeTheme.shouldUseDarkColorsForSystemIntegratedUI === true, scale: electron.screen.getPrimaryDisplay().scaleFactor };
   }
 

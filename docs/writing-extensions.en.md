@@ -52,7 +52,7 @@ The fields follow T3's draft plugin format (the `plugin.json` in [#40222](https:
 | `host.agent` | Starts threads and sends messages with the agents you configured in T3; requires `"permissions": ["agent"]`. See "Putting agents to work" below |
 | `host.outputs.dir()`, `host.outputs.read(path)` | The extension's own output folder `<T3 data folder>/t3x-out/<id>/`. `dir()` returns the absolute path and creates the folder if needed; `read("job/sheet.png")` reads a file in it and returns `null` if it doesn't exist, otherwise `{ bytes, size, modified }`. Regular files only: no `..` in the path, symlinks are not followed, hard links are not read, and each file can be at most 32 MB. If the file's size changes while it is being read (it is still being written), `read` throws; read again later |
 | `host.server.call(name, data?)` | Calls a function this extension's background script registered with `t3x.handle(name, fn)` and returns its result; only extensions with a background script have it. See "Background extensions" below |
-| `host.tray` | Puts an icon in the menu bar (the taskbar's notification area on Windows) that opens a menu or a popover the extension draws; requires `"permissions": ["tray"]`. See "Menu bar" below |
+| `host.tray` | Puts an icon in the menu bar (the taskbar's notification area on Windows, the desktop's tray on Linux) that opens a menu or a popover the extension draws; requires `"permissions": ["tray"]`. See "Menu bar" below |
 | `host.t3` | Reads T3's own data directly (the atoms behind threads, environments, settings, …); requires `"permissions": ["t3-internals"]`. See "T3 internal data" below |
 | `host.system` | System notifications, writing to the clipboard and opening links in the browser; requires `"permissions": ["system"]`. See "System capabilities" below |
 | `host.lang()`, `host.useLang()` | The current UI language: `"zh"` when T3 is in Chinese, `"en"` for every other language. `useLang` is a React hook that re-renders when the language changes |
@@ -86,7 +86,7 @@ For jobs that produce files: get the output folder with `host.outputs.dir()`, te
 
 ## Menu bar
 
-Extensions that declare `"apiVersion": 7` and `"permissions": ["tray"]` can use `host.tray` to put an icon in the macOS menu bar (host 0.8.0 and later; from 0.9.0 it goes in the taskbar's notification area on Windows, with the same API); the install dialog and the card show "Menu bar". Clicking it opens either a native menu (`items`) or a popover the extension draws with React (`popover`). Each extension gets one icon. It is removed when the extension is disabled or uninstalled, or when the T3 window is closed or reloaded:
+Extensions that declare `"apiVersion": 7` and `"permissions": ["tray"]` can use `host.tray` to put an icon in the macOS menu bar (host 0.8.0 and later; from 0.9.0 it goes in the taskbar's notification area on Windows and from 0.10.0 in the desktop's tray on Linux, with the same API); the install dialog and the card show "Menu bar". Clicking it opens either a native menu (`items`) or a popover the extension draws with React (`popover`). Each extension gets one icon. It is removed when the extension is disabled or uninstalled, or when the T3 window is closed or reloaded:
 
 | `host.tray` | Description |
 |---|---|
@@ -95,11 +95,12 @@ Extensions that declare `"apiVersion": 7` and `"permissions": ["tray"]` can use 
 | `usePopover()` | React hook: `{ open, close({ focusWindow? }), resize({ width, height }) }`. `open` tells whether the popover is open; `close({ focusWindow: true })` closes it and brings the T3 window to the front (use it when opening a thread). The popover closes when it loses focus or on Esc (unless the extension handles Esc and calls `preventDefault`) |
 | `onSelect(fn)` | When a menu item is clicked, the T3 window is brought to the front and then `fn(itemId)` is called. Returns a function that cancels it; cancelled automatically when the extension is disabled |
 | `clear()` | Removes the icon and the popover |
-| `features` | How icons show on this platform (apiVersion 9): `{ platform: "macos" \| "windows", inlineText }`. When `inlineText` is `false`, `title` and `status.text` don't show next to the icon, so put anything important in the popover or menu. `null` outside the desktop app |
+| `features` | How icons show on this platform (apiVersion 9): `{ platform: "macos" \| "windows" \| "linux", inlineText }`. When `inlineText` is `false`, `title` and `status.text` don't show next to the icon, so put anything important in the popover or menu. `null` outside the desktop app |
 
 How it looks on each platform (the host draws it; extensions don't need separate code):
 - macOS: the icon sits in the menu bar as a 2x image (36 pixels high shows as 18 points), with `title` to its right; `status` is a dot at the icon's bottom right and `text` a capsule of the same color next to it. The popover opens below the icon.
 - Windows: the icon sits in the taskbar's notification area (it may start out in the ^ overflow) as a square of 16 pixels × the display scale: wide images keep their left square, single-color images are tinted white or black to match the taskbar, and `status` is a dot at the bottom right. There is no room for text next to the icon, so `status.text` (or `title` when there is none) becomes the first line of the tooltip. The popover opens on the taskbar's side, or next to the pointer when the icon is in the overflow.
+- Linux: the icon sits in the desktop's tray (GNOME needs the AppIndicator extension) as a square like on Windows (32 pixels, scaled by the tray to the panel), with single-color images tinted white for a dark panel; `status.text` (or `title` when there is none) goes in the tooltip. The host can't tell where the icon is, so the popover opens next to the pointer.
 
 Keyboard events in the popover go to the popover's own `document` (get it from an element's `ownerDocument`). The menu bar only updates while the host in the window is running: when the T3 window is closed the icon goes away too, and the extension calls `set` again when the window reopens.
 

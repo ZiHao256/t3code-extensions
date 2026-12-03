@@ -9,8 +9,6 @@
 - 依赖 0.1.13 压缩代码里的变量名，T3 一更新就要重新适配（扩展不用改，只改这个仓库）；补丁前会核对原始文件哈希，对不上直接拒绝安装，不会装出一个坏掉的应用。
 - macOS 本机 ad-hoc 签名，没有官方签名和公证，也没有 Hardened Runtime：官方的 entitlements 依赖官方描述文件，ad-hoc 签名带上它们反而启动不了。
 - macOS 主程序换成自己的 Mach-O UUID（由 bundle id 推出，重装、更新都不变）：macOS 的本地网络权限除了签名还看主程序 UUID（[TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)）。实测和官方版同一个 UUID 时，应用里的终端和 agent 连局域网会被静默拦截，也不弹授权框；换成自己的 UUID 后会弹框，之后更新（签名变了、UUID 不变）授权沿用。
-- macOS 的 `--isolated` 副本和官方版注册的是同一个 `t3code://` 链接。两者同时开着时，T3 Connect 等网页登录的回调可能被另一个应用接走，这时先关掉另一个再登录。
+- `--isolated` 副本和官方版注册的是同一个 `t3code://` 链接。两者同时开着时，T3 Connect 等网页登录的回调可能被另一个应用接走，这时先关掉另一个再登录。
 - T3 官方正在做插件系统（实验 PR，尚未合并）。合并后计划把这些扩展迁成官方插件，这个宿主就可以退役。
-
-- Linux（x64 / arm64，X11 / Wayland）复用同一套核对哈希的 asar 补丁。`lib/linux.cjs` 复制解开的 Electron 目录、解包 AppImage，或用 Node 读取 Debian ar 容器后交给系统 tar 解包。应用、桌面入口、数据和更新缓存遵循 XDG，不需要 root 或 npm 依赖。
-- Linux 更新先构建新版，再替换用户目录里的应用；回滚失败时保留旧版，不改 `/opt`。独立模式隔离 Electron 目录、`T3CODE_HOME` 和端口，桌面入口不注册 URL 协议。托盘有可见的后备图标，小窗兼容缺失的边界和工作区接口；托盘支持和 Wayland 的窗口位置取决于桌面环境。
+- Windows、Linux 版用同一套补丁，平台差异（安装位置、沙箱、更新方式）见[安装与更新](install.md)。
