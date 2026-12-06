@@ -2,7 +2,7 @@
 
 # Install and update
 
-Requirements: `/Applications/T3 Code (Beta).app` is the official 0.1.13 (for other versions see [the table in the README](../README.en.md#quick-start)), and Node.js 22 or later. For Windows and Linux, see the end of this page ([Windows](#windows), [Linux](#linux)).
+Requirements: `/Applications/T3 Code (Beta).app` is the official 0.1.14 (for other versions see [the table in the README](../README.en.md#quick-start)), and Node.js 22 or later. For Windows and Linux, see the end of this page ([Windows](#windows), [Linux](#linux)).
 
 ## Install with an agent
 
@@ -11,7 +11,7 @@ Paste this to Claude Code, Codex or another coding agent:
 ```text
 Install T3 Code Extensions (https://github.com/ZiHao256/t3code-extensions) on this Mac.
 1. Check the prerequisites: /Applications/T3 Code (Beta).app exists (read CFBundleShortVersionString from its Contents/Info.plist) and node -v is 22 or later.
-2. Pick the version from the table in that README: T3 Code 0.1.13 uses the main branch, 0.1.12 uses the v0.5.0 tag, 0.1.11 uses the v0.1.0 tag. For any other version, stop and tell me.
+2. Pick the version from the table in that README: T3 Code 0.1.14 uses the main branch, 0.1.13 uses the v0.10.0 tag, 0.1.12 uses the v0.5.0 tag, 0.1.11 uses the v0.1.0 tag. For any other version, stop and tell me.
 3. Clone the repository to ~/t3code-extensions (or update an existing checkout to that version) and run npm test there. If it fails, stop and show me the output.
 4. Ask me whether to share data with the official app or use separate data (--isolated, can run alongside the official app). For shared data, remind me to quit T3 Code first and wait for my confirmation, then run node install.cjs install (add --isolated for separate data).
 5. Run node install.cjs status, show me the output, then open ~/Applications/T3 Code Extensions.app.
@@ -27,10 +27,10 @@ node install.cjs status
 node install.cjs uninstall           # quit the app first
 ```
 
-The installed app is `~/Applications/T3 Code Extensions.app`. Installation verifies the official signature → copies the app → patches it (each target file is checked against the original 0.1.13 hash first, and `node --check` checks the syntax after patching) → updates the asar integrity values → re-signs it locally. Auto-update is turned off, because it would replace the patched files.
+The installed app is `~/Applications/T3 Code Extensions.app`. Installation verifies the official signature → copies the app → patches it (each target file is checked against the original 0.1.14 hash first, and `node --check` checks the syntax after patching) → updates the asar integrity values → re-signs it locally. Auto-update is turned off, because it would replace the patched files.
 
 **Updating T3 Code Extensions**: T3's own auto-update is replaced by this repository's, through T3's own update button (in the sidebar, and the Version row in Settings → About). About 10 seconds after launch it checks the latest Release once (it reads github.com pages and git URLs, so it doesn't use up GitHub API calls), and the button lights up when there's a new version. The title of Settings → Extensions shows the status too, with a manual check:
-- Click the button to download the new version inside the app. If the official app in Applications isn't the T3 version the new release targets, that version's official package is needed too, and the title says so. If an older official package is at hand (the one downloaded last time, or the one the official T3 kept from its own update), only the changed parts are downloaded, for example about 102 MB from 0.1.12 to 0.1.13 (about 230 MB in full). Either way the result is checked against the SHA-512 the official release publishes. The official package is kept in `~/Library/Caches/t3code-extensions`, reused by later updates for the same T3 version, and used as the base for the next T3 version. When installing, its official signature is verified and it replaces the official app. If the official app is running, is newer, or macOS blocks the change (you may see "prevented from modifying apps"; allow it under System Settings → Privacy & Security → App Management), it's left alone and the downloaded package is used for the install.
+- Click the button to download the new version inside the app. If the official app in Applications isn't the T3 version the new release targets, that version's official package is needed too, and the title says so. If an older official package is at hand (the one downloaded last time, or the one the official T3 kept from its own update), only the changed parts are downloaded, for example about 107 MB from 0.1.13 to 0.1.14 (about 228 MB in full). Either way the result is checked against the SHA-512 the official release publishes. The official package is kept in `~/Library/Caches/t3code-extensions`, reused by later updates for the same T3 version, and used as the base for the next T3 version. When installing, its official signature is verified and it replaces the official app. If the official app is running, is newer, or macOS blocks the change (you may see "prevented from modifying apps"; allow it under System Settings → Privacy & Security → App Management), it's left alone and the downloaded package is used for the install.
 - Once downloaded, click the button again and confirm; the app quits, reinstalls the same way as before (with or without `--isolated`) and reopens; the result is shown on the next launch. If the install fails you keep the previous version. The log is at `~/Library/Caches/t3code-extensions/update.log`.
 
 **Upgrading from an older version with bundled extensions**: quit the app, run `node install.cjs uninstall`, then `install` again (with `--isolated` if you used it; uninstalling keeps your data). Edge glow, Effort slider and Desk pets no longer ship with the host:
@@ -42,7 +42,7 @@ The installed app is `~/Applications/T3 Code Extensions.app`. Installation verif
 
 ## Windows
 
-x64 only. You need the official T3 Code (Beta) 0.1.13 where the official installer puts it, `%LOCALAPPDATA%\Programs\t3code` (if it's elsewhere, pass that folder as the last argument to `install`). In PowerShell:
+x64 only. You need the official T3 Code (Beta) 0.1.14 where the official installer puts it, `%LOCALAPPDATA%\Programs\t3code` (if it's elsewhere, pass that folder as the last argument to `install`). In PowerShell:
 
 ```powershell
 node install.cjs install             # shares %USERPROFILE%\.t3 with the official app; the two can't run at the same time
@@ -62,13 +62,13 @@ The installed app is in `%LOCALAPPDATA%\Programs\T3 Code Extensions`, with T3 Co
 
 Differences from the macOS version:
 - Menu bar icons (such as Menu bar threads') sit in the notification area at the bottom right of the taskbar; at first they may be in the ^ overflow, and you can drag them onto the taskbar;
-- In-app updates (from 0.9.1) use T3's update button too. If the new release targets a T3 version other than the official app's, that version's official installer is needed: it's downloaded the same differential way (about 282 MB from 0.1.12 to 0.1.13, 395 MB in full), and when you confirm the install its official signature is checked and it upgrades the official app silently in the background before the reinstall. It won't upgrade while the official T3 is running (you're asked to quit it), and if the official app is newer than the release targets, the update can't be done automatically. Downloads and the log (`update.log`) are in `%USERPROFILE%\AppData\Local\t3code-extensions`;
+- In-app updates (from 0.9.1) use T3's update button too. If the new release targets a T3 version other than the official app's, that version's official installer is needed: it's downloaded the same differential way (about 283 MB from 0.1.13 to 0.1.14, 394 MB in full), and when you confirm the install its official signature is checked and it upgrades the official app silently in the background before the reinstall. It won't upgrade while the official T3 is running (you're asked to quit it), and if the official app is newer than the release targets, the update can't be done automatically. Downloads and the log (`update.log`) are in `%USERPROFILE%\AppData\Local\t3code-extensions`;
 - 0.9.0 has no in-app update, so update it by hand once: quit the app, run `git pull` in the repository, then `node install.cjs uninstall` and `install` again (add `--isolated` again if you used it; uninstalling keeps your data);
 - When T3's settings run the backend in WSL, background extensions don't load (extensions in the window still work).
 
 ## Linux
 
-x64 and arm64, on X11 or Wayland. You need the official T3 Code (Beta) 0.1.13: if the official deb installed it in `/opt/T3 Code (Beta)`, that is used; otherwise pass the official `.deb`, `.AppImage` or an unpacked folder as the last argument to `install` (it must match your architecture; an AppImage is unpacked with its own `--appimage-extract`, so FUSE isn't needed). Run as your desktop user, without sudo in front:
+x64 and arm64, on X11 or Wayland. You need the official T3 Code (Beta) 0.1.14: if the official deb installed it in `/opt/T3 Code (Beta)`, that is used; otherwise pass the official `.deb`, `.AppImage` or an unpacked folder as the last argument to `install` (it must match your architecture; an AppImage is unpacked with its own `--appimage-extract`, so FUSE isn't needed). Run as your desktop user, without sudo in front:
 
 ```sh
 node install.cjs install                                                   # uses the official app in /opt; shares ~/.t3 with it, the two can't run at the same time
@@ -77,7 +77,7 @@ node install.cjs status
 node install.cjs uninstall           # quit the app first
 ```
 
-The installed app is in `~/.local/share/t3code-extensions`, with T3 Code Extensions in the applications menu (the folders follow the XDG environment variables). What install does: copies the official app → checks it is the official 0.1.13 for your architecture → patches `app.asar` (checking the original hashes and the syntax, as on macOS). The official Linux packages have no signature that can be checked locally: a `.deb` or `.AppImage` is checked against the official SHA-256 recorded in this repository, and is neither unpacked nor run if it doesn't match; an unpacked folder can only be checked by its version, architecture and the original hashes of the patched files.
+The installed app is in `~/.local/share/t3code-extensions`, with T3 Code Extensions in the applications menu (the folders follow the XDG environment variables). What install does: copies the official app → checks it is the official 0.1.14 for your architecture → patches `app.asar` (checking the original hashes and the syntax, as on macOS). The official Linux packages have no signature that can be checked locally: a `.deb` or `.AppImage` is checked against the official SHA-256 recorded in this repository, and is neither unpacked nor run if it doesn't match; an unpacked folder can only be checked by its version, architecture and the original hashes of the patched files.
 
 Sandbox: from Ubuntu 23.10, ordinary programs can't create user namespaces by default, and Chromium's sandbox needs them. The official deb installs an AppArmor profile that allows this for the program in `/opt`, but the copy lives elsewhere, so `install` uses sudo (asking for your password) to add the same kind of profile, `/etc/apparmor.d/t3code-extensions-<user ID>`, which only covers this installation's program. It isn't added if anyone else can modify a folder on the path to the installation, since they could put their own program at that path. If it can't be added (no password given, no sudo rights), or it is no longer loaded in the kernel (for example after someone unloaded it by hand), the app can only start with the sandbox off, and `status` says so; run `install` again to retry. `uninstall` uses sudo to remove the profile before removing the app; if that fails, nothing is uninstalled and you can run it again.
 

@@ -119,7 +119,7 @@ function useAtomValues(atoms) {
 // 几个环境的用量照 T3 用量页的合并规则（usageFormat 模块里的那几个函数，MIT；没导出，所以照写一份）：
 // 同一台机器上的几个后台会扫到同一份记录。每份来源（hostId + provider + 目录 + 卷；physicalSourceId 相同的也算一份）只算一次：
 // 按 ok > partial > failed、读得新的优先，选一个环境当这份来源的主，其余环境里这份来源的桶不算；
-// 比主读得新的 partial 来源补上主没有的桶。协议版本不在 4..6 的环境（和 T3 0.1.13 对不上）整个不算，T3 也是这样。
+// 比主读得新的 partial 来源补上主没有的桶。协议版本不在 4..6 的环境（和 T3 0.1.14 对不上）整个不算，T3 也是这样。
 const USAGE_CONTRACT = { min: 4, max: 6 };
 function usageSourceKeys(fingerprints) {
   const parent = new Map();

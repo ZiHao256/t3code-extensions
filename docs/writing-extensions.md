@@ -127,7 +127,7 @@ T3 自己的界面组件和其他模块不用经过宿主：扩展里直接 `imp
 |---|---|
 | `notify({ title, body?, silent?, onClick? })` | 发一条系统通知（`title` 最多 200 字，`body` 最多 2000 字），返回 `Promise<关掉它的函数>`。用的是 T3 自己发完成提醒的那套：点通知先把 T3 窗口提到前面，再调 `onClick()`（可以是 async，出错记在控制台）。没授权时先请求，被拒绝时抛错；系统设置里关掉了 T3 Code Extensions 的通知时不会显示。扩展停用时关掉它发的通知 |
 | `copy(text)` | 把文字写进系统剪贴板（走主进程，T3 窗口不在前台、比如在菜单栏小窗里点时也能写） |
-| `openExternal(url)` | 用默认浏览器打开链接；只收 `http`、`https`（T3 0.1.13 自己也只放行这两种），打不开时抛错 |
+| `openExternal(url)` | 用默认浏览器打开链接；只收 `http`、`https`（T3 0.1.14 自己也只放行这两种），打不开时抛错 |
 
 ## 后台扩展
 
@@ -137,7 +137,7 @@ T3 自己的界面组件和其他模块不用经过宿主：扩展里直接 `imp
 export function activate(t3x) {
   t3x.usage.registerSource({
     driver: "antigravity",
-    read: async (ctx) => ({ windows: [{ id: "weekly", label: "Weekly", kind: "weekly", usedPercent: 12.5, resetsAt: "2026-12-01T00:00:00Z", windowDurationMins: 10080 }] }),
+    read: async (ctx) => ({ windows: [{ id: "gemini-weekly", label: "Gemini · Weekly", kind: "weekly", usedPercent: 12.5, resetsAt: "2026-12-01T00:00:00Z", windowDurationMins: 10080 }] }),
   });
 }
 ```
@@ -149,7 +149,7 @@ export function activate(t3x) {
 | `log(...args)` | 写进 T3 后台日志 |
 | `lang()` | 当前界面语言，`"zh"` 或 `"en"`（同 `host.lang()`），切换后下一次调用就是新值 |
 | `handle(name, fn)` | 处理窗口里 `host.server.call(name, data)`：`fn(data)` 的返回值（可以是 Promise）就是调用结果，抛错时窗口那边收到同样的说明。返回取消函数，停用时自动撤掉 |
-| `usage.registerSource({ driver, read })` | 接手某个 provider 的额度读取，目前只支持 `antigravity`（T3 0.1.13 自己不再读它的额度，没有扩展接手时面板里没有这一项）。`read(ctx)` 的结果显示在 T3 原生的额度面板里。第一次就读取出错、或者启用的后台扩展没加载起来，面板显示原因；读成过以后再出错，面板照 T3 的规则保留上一次读到的额度。宿主给每个窗口标上它卡住哪些模型，规则照 T3 0.1.12 判断额度是否用完的那条（`exhaustedUsageWindow`）：窗口 `id` 的前缀 `gemini-` / `claude-` / `gpt-` / `3p-` 是额度池（`3p` 是 Claude 和 GPT 共用），只卡同一家族的模型，认不出的池或模型哪个满了都卡（模型的别名也算，比如默认模型的 `antigravity-default`；不在当前模型列表里的 id 只会被认不出的池卡住）；模型列表变了会重新标。登出、需要重新登录、T3 确认找不到 CLI（状态改成未安装，不是它暂缓上报的那一次）时清掉额度，也不再读；扩展停用时马上清掉额度，启用、升级时重读（正在读的还没回来时排在它后面，最多等到它超时），读到一半扩展被停用、换掉的结果作废。`ctx`：`instanceId`、`profileDirectory`（T3 给这个实例的配置目录）、`authMethod`、`executablePath`（T3 解析出的 CLI 路径）、`environment`。返回 `{ windows: [{ id, label, kind: "session"/"weekly"/"monthly"/"other", usedPercent, resetsAt?, windowDurationMins? }] }`，出错就抛（消息显示在面板里，规则同上），60 秒没结果算失败。宿主对每个 Antigravity 实例一次只发起一个读取（不同实例各读各的），但超时只是不再等：扩展的 `read` 停不下来，可能还在跑，下一次读取会和它同时进行，扩展要自己处理并发。同一个 provider 只能由一个扩展接手 |
+| `usage.registerSource({ driver, read })` | 接手某个 provider 的额度读取，目前只支持 `antigravity`。T3 0.1.14 自己也用官方 CLI 的 `agy usage` 读（CLI 要 1.5.22 以上）；有扩展接手时，用 Google 登录（`authMethod` 是 `oauth-*`）、登录文件在的实例交给扩展读，其他实例照 T3 自己读。`read(ctx)` 的结果显示在 T3 原生的额度面板里；什么时候读、出错后面板怎么显示、额度用完挡哪些模型都照 T3 原样，其中挡哪些模型由 T3 按窗口 `id` 判断，所以 `id` 要和 T3 自己读到的窗口用同一套（比如 `gemini-weekly`、`3p-5h`）。扩展启用、停用、升级，或者调用返回的撤销函数交回 T3 时，T3 作废正在进行的读取、马上重读；读到一半来源换了的结果作废，按现在的来源再读。新结果出来之前面板保留上一次的额度，新来源读取失败时也照 T3 的规则保留。启用的后台扩展没加载起来不算接手（原因显示在扩展卡片上），由 T3 自己读。`ctx`：`instanceId`、`profileDirectory`（T3 给这个实例的配置目录）、`authMethod`、`executablePath`（T3 解析出的 CLI 路径，没找到时是 `undefined`）、`environment`。返回 `{ windows: [{ id, label, kind: "session"/"weekly"/"monthly"/"other", usedPercent, resetsAt?, windowDurationMins? }] }`，出错就抛（消息显示在面板里），60 秒没结果算失败。超时只是不再等：扩展的 `read` 停不下来，可能还在跑，下一次读取会和它同时进行，扩展要自己处理并发。同一个 provider 只能由一个扩展接手 |
 
 窗口和后台之间用 `host.server.call` ↔ `t3x.handle` 通信，扩展的设置、状态、按钮都可以自己做，不用等宿主加接口：
 

@@ -1,0 +1,41 @@
+# 每天查一次 T3 Code 的正式版（releases/latest 不含 nightly、预发布），比 package.json 的 t3Version 新、又没开过同名 issue 时开一个，指给仓库主人。
+name: Watch T3 Code releases
+
+on:
+  schedule:
+    - cron: "17 1 * * *" # UTC 01:17，北京时间 09:17
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: t3-release-watch # 定时和手动同时跑时排队，不会各开一个 issue
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api repos/pingdotgg/t3code/releases/latest -q .tag_name)
+          cur=$(gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/package.json" | jq -r .t3Version)
+          new=${tag#v}
+          echo "T3 Code 正式版 $new，宿主针对 $cur"
+          [ "$(printf '%s\n' "$cur" "$new" | sort -V | tail -1)" = "$cur" ] && exit 0
+          title="T3 Code $tag 已发布，待适配"
+          titles=$(gh issue list -R "$REPO" --state all --search "\"$title\" in:title" --json title -q '.[].title') # 先存下来：管道里 grep -q 提前退出会让 pipefail 误判
+          grep -Fxq "$title" <<<"$titles" && exit 0
+          gh issue create -R "$REPO" --assignee "$OWNER" --title "$title" --body "$(cat <<BODY
+          官方发布了 [T3 Code $tag](https://github.com/pingdotgg/t3code/releases/tag/$tag)，宿主现在针对 $cur。
+
+          - [ ] \`lib/patch.cjs\`：补丁位置、各文件的原始哈希、\`LINUX_PACKAGES\`
+          - [ ] \`package.json\` 的 \`t3Version\`，README 的版本对照表
+          - [ ] 直接用 T3 内部的扩展：menubar（\`host.t3\`）、usage-bar（DOM 的 \`data-slot\`）、agy-usage（额度面板）
+          - [ ] macOS、Windows、Linux 各装一次
+          BODY
+          )"

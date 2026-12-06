@@ -37,7 +37,7 @@ const t3xUpdateMain = (() => {
   const STALE_MS = 60 * 60 * 1000;
   const PREVIOUS_APP = "T3 Code Extensions.app"; // install.cjs update 换包时把旧版挪到下载目录里的名字
   const MAX = { source: 32 << 20, official: 1 << 30, meta: 4 << 20, blockmap: 64 << 20 }; // blockmap：解压后
-  // T3 0.1.13 的更新通道（preload 里 desktopBridge 的 getUpdateState / checkForUpdate / downloadUpdate / installUpdate / setUpdateChannel / onUpdateState）
+  // T3 0.1.14 的更新通道（preload 里 desktopBridge 的 getUpdateState / checkForUpdate / downloadUpdate / installUpdate / setUpdateChannel / onUpdateState）
   const CH = {
     state: "desktop:update-state",
     get: "desktop:update-get-state",
@@ -196,7 +196,7 @@ const t3xUpdateMain = (() => {
   }
 
   async function getOfficial({ fetch, home, platform, arch, official, version, root, file, progress, asset, dir, expected }) {
-    // shortcut: 官方的 Linux 包（0.1.13）没有 .blockmap，不试差量；官方哪天发了再去掉这个判断
+    // shortcut: 官方的 Linux 包（到 0.1.14 为止）没有 .blockmap，不试差量；官方哪天发了再去掉这个判断
     const old = platform === "linux" ? null : oldPackage({ home, platform, arch, official, version, root });
     if (old) {
       try {

@@ -56,7 +56,7 @@ function isChildThread(s, live) {
 
 /**
  * 当前环境里能看到的会话（hook）；all 时是所有环境的（apiVersion 7，useThreads({ allEnvironments: true })）。
- * 运行状态在 shell 的 runtime / latestRun 里（T3 0.1.13 的 visibleThreadShellsAtom）。
+ * 运行状态在 shell 的 runtime / latestRun 里（T3 0.1.14 的 visibleThreadShellsAtom）。
  */
 function useAgentThreads(all = false) {
   const shells = bind.agent.useThreads();

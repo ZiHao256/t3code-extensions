@@ -1,6 +1,6 @@
 // apiVersion 8：host.system，系统通知、写剪贴板、用浏览器打开链接（manifest 要声明 permissions: ["system"]）。
 // 通知用 T3 自己发完成提醒的那套（网页 Notification，点了回到 T3 窗口）；剪贴板走主进程：在菜单栏小窗里点的时候 T3 窗口不在前台，
-// navigator.clipboard 会被拒；链接交给 T3 自己的 desktopBridge.openExternal（主进程再校验一遍，0.1.13 只认 http / https）。
+// navigator.clipboard 会被拒；链接交给 T3 自己的 desktopBridge.openExternal（主进程再校验一遍，0.1.14 只认 http / https）。
 const hasSystem = (rec) => rec.manifest.permissions?.includes("system") === true;
 const SYSTEM_LIMIT = { title: 200, body: 2000, url: 8192 };
 const EXTERNAL_PROTOCOLS = new Set(["http:", "https:"]);

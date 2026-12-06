@@ -7,7 +7,7 @@
 **T3 Code 的非官方扩展宿主和扩展市场**<br/>
 装好后 T3 Code 的设置里会多一个“扩展”页，在那里装扩展、开关扩展、改扩展的设置。
 
-<p align="center"><a href="https://github.com/ZiHao256/t3code-extensions/releases/latest"><img src="https://img.shields.io/github/v/release/ZiHao256/t3code-extensions?style=flat-square&label=version&color=7c3aed" alt="Version" /></a> <a href="https://github.com/pingdotgg/t3code/releases/tag/v0.1.13"><img src="https://img.shields.io/badge/T3_Code-0.1.13-0ea5e9?style=flat-square" alt="T3 Code 0.1.13" /></a> <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A5%2022-339933?style=flat-square" alt="Node.js ≥ 22" /></a> <img src="https://img.shields.io/badge/dependencies-0-22c55e?style=flat-square" alt="Zero dependencies" /> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20x64%20%7C%20Linux-64748b?style=flat-square" alt="macOS | Windows x64 | Linux" /> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT license" /></a></p>
+<p align="center"><a href="https://github.com/ZiHao256/t3code-extensions/releases/latest"><img src="https://img.shields.io/github/v/release/ZiHao256/t3code-extensions?style=flat-square&label=version&color=7c3aed" alt="Version" /></a> <a href="https://github.com/pingdotgg/t3code/releases/tag/v0.1.14"><img src="https://img.shields.io/badge/T3_Code-0.1.14-0ea5e9?style=flat-square" alt="T3 Code 0.1.14" /></a> <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A5%2022-339933?style=flat-square" alt="Node.js ≥ 22" /></a> <img src="https://img.shields.io/badge/dependencies-0-22c55e?style=flat-square" alt="Zero dependencies" /> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20x64%20%7C%20Linux-64748b?style=flat-square" alt="macOS | Windows x64 | Linux" /> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT license" /></a></p>
 
 **[⬇ 安装](#快速开始)** · [实机演示](#实机演示) · [扩展一览](#扩展一览) · [写扩展](docs/writing-extensions.md) · [文档导航](#文档导航)
 
@@ -38,7 +38,7 @@
 | 边缘光 [`t3x-edge-glow`](https://github.com/ZiHao256/t3x-edge-glow) | 需要审批、等你回答、出错或后台跑完时，窗口边缘亮起对应颜色的光 |
 | 推理强度滑条 [`t3x-effort-slider`](https://github.com/ZiHao256/t3x-effort-slider) | 把推理强度的档位列表换成竖向分档滑条，档位越高星点越亮越快 |
 | 桌宠 [`t3x-desk-pets`](https://github.com/ZiHao256/t3x-desk-pets) | 输入框上沿站着当前 agent 的宠物，跟着会话状态动；子代理各派一只到旁边干活；还能让 agent 照描述生成新宠物 |
-| Antigravity 官方额度 [`t3x-agy-usage`](https://github.com/ZiHao256/t3x-agy-usage) | 用官方 CLI 的 `/usage` 读 Antigravity 额度，不发消息、不耗 token。T3 0.1.13 起自己不再读这项额度 |
+| Antigravity 官方额度 [`t3x-agy-usage`](https://github.com/ZiHao256/t3x-agy-usage) | 用官方 CLI 的 `/usage` 读 Antigravity 额度，不发消息、不耗 token。T3 0.1.13 自己不读这项额度；0.1.14 起 T3 也用 `agy usage` 读，可在它的设置里交回 T3 |
 | 菜单栏会话 [`t3x-menubar`](https://github.com/ZiHao256/t3x-menubar) | 菜单栏（Windows 上是任务栏通知区域）上的会话面板：图标显示最急的状态，有会话等你批准或回答时旁边出现胶囊；点开列出各环境的会话，悬停看最后回复，点一下打开；还能看额度、费用和 Token |
 
 ![“浏览”：GitHub 上带 t3code-extension 话题的社区扩展](docs/browse.png)
@@ -51,7 +51,8 @@
 
 | T3 Code | 用这个版本 |
 |---|---|
-| 0.1.13 | 最新的 `main` |
+| 0.1.14 | 最新的 `main` |
+| 0.1.13 | [v0.10.0](https://github.com/ZiHao256/t3code-extensions/releases/tag/v0.10.0)（`git clone --branch v0.10.0 …`） |
 | 0.1.12 | [v0.5.0](https://github.com/ZiHao256/t3code-extensions/releases/tag/v0.5.0)（`git clone --branch v0.5.0 …`） |
 | 0.1.11 | [v0.1.0](https://github.com/ZiHao256/t3code-extensions/releases/tag/v0.1.0)（`git clone --branch v0.1.0 …`） |
 

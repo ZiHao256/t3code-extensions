@@ -3,8 +3,8 @@
 # 开发
 
 ```sh
-npm test               # 纯函数、示例扩展在宿主包装里编译激活、补丁打到官方 0.1.13、asar 读回、注册表哈希
-node tests/verify.cjs "/path/to/T3 Code (Beta).app"  # 本机官方版不是 0.1.13 时，指定一个 0.1.13 的 app 跑补丁检查
+npm test               # 纯函数、示例扩展在宿主包装里编译激活、补丁打到官方 0.1.14、asar 读回、注册表哈希
+node tests/verify.cjs "/path/to/T3 Code (Beta).app"  # 本机官方版不是 0.1.14 时，指定一个 0.1.14 的 app 跑补丁检查
 node lib/build.cjs     # 重新生成 registry/index.json
 ```
 

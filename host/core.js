@@ -214,9 +214,9 @@ function compile(id, code) {
 }
 
 // 右键菜单：用 T3 自己画的那套（网页版的右键菜单，和 T3 下拉菜单同一套样式），不用 macOS 原生菜单。
-// 宿主追加在 ThreadRouteView 模块里，相对路径从 assets 目录解析；文件名带构建哈希，补丁本来就只认 0.1.13。
+// 宿主追加在 ThreadRouteView 模块里，相对路径从 assets 目录解析；文件名带构建哈希，补丁本来就只认 0.1.14。
 // items 格式同 desktopBridge.showContextMenu：{ id, label, detail, icon, checked, disabled, separatorBefore, children }，返回选中项 id 或 null。
-const CONTEXT_MENU_MODULE = "./contextMenuFallback-BiKUAfIY.js";
+const CONTEXT_MENU_MODULE = "./contextMenuFallback-T2bzbLCP.js";
 let contextMenuModule = null;
 function showContextMenu(items, position) {
   contextMenuModule ??= import(CONTEXT_MENU_MODULE);
@@ -237,16 +237,18 @@ const dom = {
 };
 
 // T3 自己的确认框（删除会话用的那个）：以“？”结尾的那行是标题，其余行是说明；返回 true/false。
-const CONFIRM_MODULE = "./toast-CuwWVZD5.js";
+const CONFIRM_MODULE = "./themeResolver-BZZPNnUD.js";
 let confirmModule = null;
 function showConfirm(message, options) {
   confirmModule ??= import(CONFIRM_MODULE);
-  return confirmModule.then(async (m) => (await m.D(message, options)) ?? false); // 确认框没挂载时 T3 也当作取消
+  return confirmModule.then(async (m) => (await m.h(message, options)) ?? false); // 确认框没挂载时 T3 也当作取消
 }
-/** T3 的 toast 管理器（同一个模块的导出 i），设置页以外也能用，比如启动时报告宿主更新的结果。 */
+/** T3 的 toast 管理器（这个模块的导出 y，外观页报错也用它），设置页以外也能用，比如启动时报告宿主更新的结果。 */
+const TOAST_MODULE = "./presentation-q1oCasyZ.js";
+let toastModule = null;
 function showToast(toast) {
-  confirmModule ??= import(CONFIRM_MODULE);
-  return confirmModule.then((m) => m.i.add(toast));
+  toastModule ??= import(TOAST_MODULE);
+  return toastModule.then((m) => m.y.add(toast));
 }
 
 // 扩展要求打开自己的设置（比如桌宠右键菜单）：跳到 设置 → 扩展，设置页挂载时或已挂载时取走这个 id。
