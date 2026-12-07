@@ -115,7 +115,7 @@ my-ext/
 | `subscribe(atom, fn)` | 值变了调 `fn()`，返回取消函数；扩展停用时自动取消 |
 | `useAtom(atom)` | React hook：订阅 atom 的值，`atom` 是 `null` 时返回 `undefined` |
 
-T3 自己的界面组件和其他模块不用经过宿主：扩展里直接 `import("/assets/<文件名>.js")`，拿到的和 T3 用的是同一个模块实例（同一份 React、同一个 atom registry），比如菜单栏会话用 `import("/assets/UsageLimits-Dc1W_G1R.js")` 的 `r` 画 T3 用量页的「限制」页。文件名带哈希、导出名是压缩后的字母，都跟着 T3 版本变。
+T3 自己的界面组件和其他模块不用经过宿主：扩展里直接 `import("/assets/<文件名>.js")`，拿到的和 T3 用的是同一个模块实例（同一份 React、同一个 atom registry），比如菜单栏会话用 `import("/assets/UsageAccessDialog-COS1nskb.js")` 的 `a` 画 T3 用量页的「限制」页（T3 0.1.14；0.1.13 是 `UsageLimits-Dc1W_G1R.js` 的 `r`）。文件名带哈希、导出名是压缩后的字母，都跟着 T3 版本变。
 
 这些是 T3 压缩代码里的内部对象，结构跟着 T3 版本走：宿主只保证在它针对的 T3 版本（README 里的对照表）上交出的是上面这几组，组里每个 atom 的值是什么形状要自己看 T3 的代码。T3 更新后可能要跟着改；能用整理过的接口时优先用整理过的接口。
 

@@ -115,7 +115,7 @@ Extensions that declare `"apiVersion": 8` and `"permissions": ["t3-internals"]` 
 | `subscribe(atom, fn)` | Calls `fn()` when the value changes and returns an unsubscribe function; unsubscribed automatically when the extension is disabled |
 | `useAtom(atom)` | React hook that subscribes to the atom's value; returns `undefined` when `atom` is `null` |
 
-T3's own UI components and other modules don't need the host: call `import("/assets/<file>.js")` in your extension and you get the same module instance T3 uses (the same React and atom registry). For example, the menu bar threads extension draws the Limits tab of T3's usage page with export `r` of `import("/assets/UsageLimits-Dc1W_G1R.js")`. File names carry a hash and export names are minified letters, and both change with the T3 version.
+T3's own UI components and other modules don't need the host: call `import("/assets/<file>.js")` in your extension and you get the same module instance T3 uses (the same React and atom registry). For example, the menu bar threads extension draws the Limits tab of T3's usage page with export `a` of `import("/assets/UsageAccessDialog-COS1nskb.js")` (T3 0.1.14; in 0.1.13 it was export `r` of `UsageLimits-Dc1W_G1R.js`). File names carry a hash and export names are minified letters, and both change with the T3 version.
 
 These are internal objects from T3's minified code, and their structure follows the T3 version: the host only guarantees that, on the T3 version it targets (see the table in the README), it hands over the collections above. Check T3's code for the shape of each atom's value. Expect to update your extension when T3 updates, and prefer the curated APIs when they cover what you need.
 

@@ -35,7 +35,7 @@ jobs:
 
           - [ ] \`lib/patch.cjs\`：补丁位置、各文件的原始哈希、\`LINUX_PACKAGES\`
           - [ ] \`package.json\` 的 \`t3Version\`，README 的版本对照表
-          - [ ] 直接用 T3 内部的扩展：menubar（\`host.t3\`）、usage-bar（DOM 的 \`data-slot\`）、agy-usage（额度面板）
+          - [ ] 直接用 T3 内部的扩展：menubar（\`host.t3\`，以及 \`usage-view.js\` 里 \`LIMITS_MODULES\` 直接 import 的限制页模块）、usage-bar（DOM 的 \`data-slot\`）、agy-usage（额度面板）
           - [ ] macOS、Windows、Linux 各装一次
           BODY
           )"
