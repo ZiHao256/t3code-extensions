@@ -1,6 +1,6 @@
 "use strict";
 // Windows 版（lib/install-win.cjs）：补丁分到两个 asar、主进程开头的设置、自动更新只认下载目录。
-// 安装、签名校验、快捷方式、更新器换目录、静默装官方版要在 Windows 上对着官方版实跑，这里不测。
+// 完整安装、快捷方式、更新器换目录、静默装官方版需要在 Windows 上对着官方版实跑。
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -108,6 +108,23 @@ module.exports = (test) => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  if (process.platform === "win32") {
+    test("Windows 签名校验：能读真实签名，区分发布者不符和文件无法读取", () => {
+      const win = loadInstallWin();
+      // 用系统自带的已签名文件验证校验路径，避免依赖本机是否安装了 T3 Code。
+      const signedByMicrosoft = path.join(process.env.SystemRoot, "System32", "cmd.exe");
+      assert.throws(() => win.verifyOfficial(signedByMicrosoft), {
+        code: "ERR_ASSERTION",
+        message: /官方签名校验失败.*Valid\|CN=Microsoft/,
+      });
+
+      const missingExe = path.join(__dirname, "不存在的官方程序.exe");
+      assert.throws(() => win.verifyOfficial(missingExe), {
+        message: /Windows 无法读取官方签名：[\s\S]*不存在的官方程序\.exe/,
+      });
+    });
+  }
 
   test("Windows 自动更新：更新器和装官方版只认主进程建的下载目录，别的目录不碰", async () => {
     const win = loadInstallWin();
