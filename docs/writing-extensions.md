@@ -115,7 +115,7 @@ my-ext/
 | `subscribe(atom, fn)` | 值变了调 `fn()`，返回取消函数；扩展停用时自动取消 |
 | `useAtom(atom)` | React hook：订阅 atom 的值，`atom` 是 `null` 时返回 `undefined` |
 
-T3 自己的界面组件和其他模块不用经过宿主：扩展里直接 `import("/assets/<文件名>.js")`，拿到的和 T3 用的是同一个模块实例（同一份 React、同一个 atom registry），比如菜单栏会话用 `import("/assets/UsageAccessDialog-COS1nskb.js")` 的 `a` 画 T3 用量页的「限制」页（T3 0.1.14；0.1.13 是 `UsageLimits-Dc1W_G1R.js` 的 `r`）。文件名带哈希、导出名是压缩后的字母，都跟着 T3 版本变。
+T3 自己的界面组件和其他模块不用经过宿主：扩展里直接 `import("/assets/<文件名>.js")`，拿到的和 T3 用的是同一个模块实例（同一份 React、同一个 atom registry），比如菜单栏会话用 `import("/assets/UsageAccessDialog-f_soc5Ox.js")` 的 `a` 画 T3 用量页的「限制」页（T3 0.1.15；0.1.14 是 `UsageAccessDialog-COS1nskb.js` 的 `a`）。文件名带哈希、导出名是压缩后的字母，都跟着 T3 版本变。
 
 这些是 T3 压缩代码里的内部对象，结构跟着 T3 版本走：宿主只保证在它针对的 T3 版本（README 里的对照表）上交出的是上面这几组，组里每个 atom 的值是什么形状要自己看 T3 的代码。T3 更新后可能要跟着改；能用整理过的接口时优先用整理过的接口。
 
@@ -127,7 +127,7 @@ T3 自己的界面组件和其他模块不用经过宿主：扩展里直接 `imp
 |---|---|
 | `notify({ title, body?, silent?, onClick? })` | 发一条系统通知（`title` 最多 200 字，`body` 最多 2000 字），返回 `Promise<关掉它的函数>`。用的是 T3 自己发完成提醒的那套：点通知先把 T3 窗口提到前面，再调 `onClick()`（可以是 async，出错记在控制台）。没授权时先请求，被拒绝时抛错；系统设置里关掉了 T3 Code Extensions 的通知时不会显示。扩展停用时关掉它发的通知 |
 | `copy(text)` | 把文字写进系统剪贴板（走主进程，T3 窗口不在前台、比如在菜单栏小窗里点时也能写） |
-| `openExternal(url)` | 用默认浏览器打开链接；只收 `http`、`https`（T3 0.1.14 自己也只放行这两种），打不开时抛错 |
+| `openExternal(url)` | 用默认浏览器打开链接；只收 `http`、`https`，打不开时抛错 |
 
 ## 后台扩展
 
@@ -149,7 +149,7 @@ export function activate(t3x) {
 | `log(...args)` | 写进 T3 后台日志 |
 | `lang()` | 当前界面语言，`"zh"` 或 `"en"`（同 `host.lang()`），切换后下一次调用就是新值 |
 | `handle(name, fn)` | 处理窗口里 `host.server.call(name, data)`：`fn(data)` 的返回值（可以是 Promise）就是调用结果，抛错时窗口那边收到同样的说明。返回取消函数，停用时自动撤掉 |
-| `usage.registerSource({ driver, read })` | 接手某个 provider 的额度读取，目前只支持 `antigravity`。T3 0.1.14 自己也用官方 CLI 的 `agy usage` 读（CLI 要 1.5.22 以上）；有扩展接手时，用 Google 登录（`authMethod` 是 `oauth-*`）、登录文件在的实例交给扩展读，其他实例照 T3 自己读。`read(ctx)` 的结果显示在 T3 原生的额度面板里；什么时候读、出错后面板怎么显示、额度用完挡哪些模型都照 T3 原样，其中挡哪些模型由 T3 按窗口 `id` 判断，所以 `id` 要和 T3 自己读到的窗口用同一套（比如 `gemini-weekly`、`3p-5h`）。扩展启用、停用、升级，或者调用返回的撤销函数交回 T3 时，T3 作废正在进行的读取、马上重读；读到一半来源换了的结果作废，按现在的来源再读。新结果出来之前面板保留上一次的额度，新来源读取失败时也照 T3 的规则保留。启用的后台扩展没加载起来不算接手（原因显示在扩展卡片上），由 T3 自己读。`ctx`：`instanceId`、`profileDirectory`（T3 给这个实例的配置目录）、`authMethod`、`executablePath`（T3 解析出的 CLI 路径，没找到时是 `undefined`）、`environment`。返回 `{ windows: [{ id, label, kind: "session"/"weekly"/"monthly"/"other", usedPercent, resetsAt?, windowDurationMins? }] }`，出错就抛（消息显示在面板里），60 秒没结果算失败。超时只是不再等：扩展的 `read` 停不下来，可能还在跑，下一次读取会和它同时进行，扩展要自己处理并发。同一个 provider 只能由一个扩展接手 |
+| `usage.registerSource({ driver, read })` | 接手某个 provider 的额度读取，目前只支持 `antigravity`。T3 0.1.14 起自己也用官方 CLI 的 `agy usage` 读（CLI 要 1.5.22 以上，0.1.15 起优先用 PATH 里的 `agy`）；0.1.15 起用户没允许 T3 读额度时，T3 不读，也不会调用登记的 `read(ctx)`（扩展自己另外去读的不受这个限制）；有扩展接手时，用 Google 登录（`authMethod` 是 `oauth-*`）、登录文件在的实例交给扩展读，其他实例照 T3 自己读。`read(ctx)` 的结果显示在 T3 原生的额度面板里；什么时候读、出错后面板怎么显示、额度用完挡哪些模型都照 T3 原样，其中挡哪些模型由 T3 按窗口 `id` 判断，所以 `id` 要和 T3 自己读到的窗口用同一套（比如 `gemini-weekly`、`3p-5h`）。扩展启用、停用、升级，或者调用返回的撤销函数交回 T3 时，T3 作废正在进行的读取、马上重读；读到一半来源换了的结果作废，按现在的来源再读。新结果出来之前面板保留上一次的额度，新来源读取失败时也照 T3 的规则保留。启用的后台扩展没加载起来不算接手（原因显示在扩展卡片上），由 T3 自己读。`ctx`：`instanceId`、`profileDirectory`（T3 给这个实例的配置目录）、`authMethod`、`executablePath`（T3 解析出的 CLI 路径，没找到时是 `undefined`）、`environment`。返回 `{ windows: [{ id, label, kind: "session"/"weekly"/"monthly"/"other", usedPercent, resetsAt?, windowDurationMins? }] }`，出错就抛（消息显示在面板里），60 秒没结果算失败。超时只是不再等：扩展的 `read` 停不下来，可能还在跑，下一次读取会和它同时进行，扩展要自己处理并发。同一个 provider 只能由一个扩展接手 |
 
 窗口和后台之间用 `host.server.call` ↔ `t3x.handle` 通信，扩展的设置、状态、按钮都可以自己做，不用等宿主加接口：
 

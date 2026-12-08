@@ -1,22 +1,28 @@
 // 用官方 app 里真的 Antigravity provider（打过补丁的 T3 后台模块）跑额度来源的接法。由 verify.cjs 起子进程调用：
-//   node tests/agy-provider.mjs <补丁后的 server-*.mjs，末尾加了测试用的导出> <同目录的 Schema-*.mjs>
+//   node tests/agy-provider.mjs <补丁后的 server-*.mjs，末尾加了测试用的导出> <同目录的 Schema-*.mjs> <同目录的 Stream-*.mjs> <它导出 runForEach 用的名字>
 // provider 的读取（probeUsage）是假的，它等的 Promise 由这里决定什么时候兑现；driver 里包的那层（AGY_DRIVER_PROBE）用 T3 的 Effect 单独跑。
+// 0.1.15 的后台模块压缩过：Effect 函数从 Effect 命名空间对象（Schema 模块导出的 { gen, promise, … }）按公开名字取，
+// AGY_DRIVER_PROBE 里的压缩名字按 patch-server.cjs 的 EFFECT / DRIVER_LOCALS 两张表喂进去。
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import Module, { createRequire } from "node:module";
 import path from "node:path";
 
-const [serverFile, schemaFile] = process.argv.slice(2);
+const [serverFile, schemaFile, streamFile, runForEachName] = process.argv.slice(2);
 // T3 后台模块顶层 require 了一个原生包，这里用不到
 const load = Module._load;
 Module._load = function (id, ...rest) {
   return id === "@ff-labs/fff-node" ? {} : load.call(this, id, ...rest);
 };
 const T = await import(serverFile);
-const runPromise = (await import(schemaFile))[/\brunPromise as ([\w$]+)[,}]/.exec(fs.readFileSync(schemaFile, "utf8"))[1]];
-const { AGY_DRIVER_PROBE } = createRequire(import.meta.url)("../lib/patch-server.cjs");
+const Effect = Object.values(await import(schemaFile)).find((v) => v && typeof v === "object" && ["gen", "promise", "forkIn", "runPromise"].every((k) => typeof v[k] === "function"));
+assert(Effect, "Schema 模块里没有 Effect 命名空间对象");
+const { AGY_DRIVER_PROBE, EFFECT, DRIVER_LOCALS } = createRequire(import.meta.url)("../lib/patch-server.cjs");
 
-const { gen, sync, promise, succeed, suspend, option, orElseSucceed, fail, sleep, scoped, provideService, forkIn, runForEach, scope, empty } = T.t3xTest;
+const { gen, sync, promise, succeed, option, orElseSucceed, fail, scoped, provideService, forkIn, scope, runPromise } = Effect;
+const { empty } = T.t3xTest;
+const runForEach = (await import(streamFile))[runForEachName];
+assert.equal(typeof runForEach, "function", "Stream 模块里没有 runForEach");
 const host = {
   settings: { get: succeed({ backgroundActivityProfile: "custom", backgroundActivity: { profile: "custom", baseProfile: "balanced", overrides: { providerHealthRefreshInterval: "0 seconds" } } }), subscribe: succeed(empty) },
   shouldRunBackgroundWork: () => succeed(false),
@@ -40,7 +46,7 @@ globalThis.__t3xServer = {
   whenSourcesChange: (v, signal) => (v !== sources.version ? Promise.resolve() : new Promise((resolve) => (sources.waiters.push(resolve), signal?.addEventListener?.("abort", resolve, { once: true })))),
 };
 
-const program = (enabled) =>
+const program = (enabled, usageAccess = true) =>
   gen(function* () {
     const s = yield* scope;
     const state = { reads: [], clears: 0, published: [] };
@@ -48,14 +54,16 @@ const program = (enabled) =>
     const probeUsage = promise(() => new Promise((resolve) => state.reads.push(resolve)));
     const provider = yield* T.t3xTest.makeAntigravityProvider({ enabled }, {
       auth: { type: "oauth-personal", label: "Google account" },
+      usageAccess: succeed(usageAccess), // 0.1.15：用户允许读额度时 T3 才调 probeUsage
       stampIdentity: (draft) => succeed(draft),
       probe: succeed({ agentInfo: { version: "1" } }),
       supportsTextGeneration: succeed(false),
       probeUsage,
       clearUsage: sync(() => void state.clears++),
     });
+    // 订阅 provider 发布出去的快照（额度面板看到的就是这些）
     yield* runForEach(provider.snapshot.streamChanges, (snapshot) => sync(() => state.published.push(snapshot))).pipe(forkIn(s, { startImmediately: true }));
-    const flush = sleep("40 millis");
+    const flush = promise(() => new Promise((resolve) => setTimeout(resolve, 40)));
     const last = () => state.published.at(-1);
     const windows = (snapshot) => Object.fromEntries((snapshot?.usageLimits?.windows ?? []).map((w) => [w.id, { used: w.usedPercent, modelIds: w.modelIds }]));
     return { provider, state, flush, last, windows };
@@ -110,13 +118,24 @@ await run(function* () {
   assert.equal(state.reads.length, 0, "停用的实例不读");
 });
 
+// 0.1.15：用户没允许读额度时，健康检查和来源变了都不读（扩展登记的 read 也就不会被调用），面板提示要授权
+await run(function* () {
+  const { provider, state, flush, last } = yield* program(true, false);
+  yield* provider.snapshot.refresh;
+  yield* flush;
+  bump();
+  yield* flush;
+  assert.equal(state.reads.length, 0, "没允许读额度时不读");
+  assert.equal(last()?.usageLimits?.needsUsageAccess, true, "面板提示要授权");
+});
+
 // driver 里包的那层：有扩展接手、已登录时交给扩展读；否则照 T3 自己读。读的时候来源换了（readUsage 返回 null）就按现在的来源再读
 {
   const T3_RESULT = { checkedAt: at(0), windows: [], unavailable: { reason: "unsupported", message: "T3 自己读的" } };
   const probeWith = ({ server, authMethod = "oauth-personal", token = true, installed = true }) => {
     const calls = { t3: 0, exists: [] };
-    const scopeVars = {
-      gen, promise, option, suspend, orElseSucceed,
+    const byName = {
+      gen, promise, option, orElseSucceed,
       usage: { probe: sync(() => (calls.t3++, T3_RESULT)) },
       auth: { authMethod },
       fileSystem: { exists: (file) => sync(() => (calls.exists.push(file), token)) },
@@ -127,8 +146,13 @@ await run(function* () {
       processEnvironment: { PATH: "/bin" },
       instanceId: "agy-1",
     };
+    // 按两张表换成压缩名字；AGY_DRIVER_PROBE 是 let 声明链里的一项（末尾带逗号），单独跑时补成一条 let 语句
+    const names = { ...EFFECT, ...DRIVER_LOCALS };
+    for (const k of Object.keys(byName)) assert.match(names[k] ?? "", /^[\w$]+$/, `两张表里没有 ${k}`);
+    const scopeVars = Object.fromEntries(Object.entries(byName).map(([k, v]) => [names[k], v]));
+    assert.equal(Object.keys(scopeVars).length, Object.keys(byName).length, "两张表里有重名");
     globalThis.__t3xServer = server;
-    const probe = new Function(...Object.keys(scopeVars), `${AGY_DRIVER_PROBE}\nreturn t3xUsageProbe;`)(...Object.values(scopeVars));
+    const probe = new Function(...Object.keys(scopeVars), `let ${AGY_DRIVER_PROBE.replace(/,$/, "")};\nreturn t3xUsageProbe;`)(...Object.values(scopeVars));
     return { probe, calls };
   };
   const extension = (results) => {

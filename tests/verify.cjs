@@ -211,7 +211,7 @@ test("主程序换成自己的 Mach-O UUID：只改 LC_UUID 的 16 字节，值�
 
 // appearancePatch 补导入的组件各自的 data-slot（作用域 hook 没有，靠导出名核对）
 const ADDED_SLOTS = {
-  t3xBadge: "badge", t3xSkeleton: "skeleton", t3xAlertAction: "alert-action", t3xEmpty: "empty",
+  t3xBadge: "badge", t3xAlertAction: "alert-action", t3xEmpty: "empty",
   t3xEmptyHeader: "empty-header", t3xEmptyTitle: "empty-title", t3xEmptyDescription: "empty-description", t3xEmptyContent: "empty-content",
 };
 // 执行 T3 的 ES 模块（只为拿里面的纯函数）：import 都换成万能替身（取属性、调用、new 都返回自己），export 换成返回对象
@@ -225,7 +225,8 @@ function loadWithStubs(src) {
     .replace(/import"[^"]+";/g, "")
     .replace(/export\{([^}]*)\};?/, (_, list) => ((ret = `return {${list.split(",").map((x) => { const [l, e = l] = x.split(" as "); return `${JSON.stringify(e)}:${l}`; }).join(",")}};`), ""));
   const stub = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : k === "then" ? undefined : stub), apply: () => stub, construct: () => stub });
-  const globals = ["window", "document", "navigator", "localStorage", "sessionStorage", "location", "self"];
+  // BroadcastChannel：0.1.15 起合并函数所在的模块顶层会开一个，真的 BroadcastChannel 会让进程一直不退出
+  const globals = ["window", "document", "navigator", "localStorage", "sessionStorage", "location", "self", "BroadcastChannel"];
   return new Function("__stub", ...globals, `${names.length ? `const ${names.map((n) => `${n}=__stub`).join(",")};` : ""}\n${body}\n${ret}`)(stub, ...globals.map(() => stub));
 }
 
@@ -267,15 +268,20 @@ if (officialVersion === T3_VERSION) {
       const exportsOf = (src) => new Map([...src.matchAll(/export\{([^}]*)\}/g)].flatMap((m) => m[1].split(",").map((x) => { const [l, e = l] = x.split(" as "); return [e, l]; })));
       const escRe = (s) => s.replace(/\$/g, "\\$");
       const coreSrc = fs.readFileSync(path.join(__dirname, "..", "host", "core.js"), "utf8");
-      // host.contextMenu 动态引入 T3 自己的右键菜单模块：文件要在宿主所在模块同目录，导出名 r 是 show(items, position[, 第三个可选参数])
+      // host.contextMenu 动态引入 T3 自己的右键菜单：文件要在宿主所在模块同目录，0.1.15 里它不再导出，导出名是 contextMenuPatch 补的，
+      // 补出去的要是 show(items, position[, 第三个可选参数])
+      const { contextMenuPatch } = require("../lib/patch.cjs");
       const menuName = /CONTEXT_MENU_MODULE = "\.\/([\w.-]+)"/.exec(coreSrc)[1];
+      assert(contextMenuPatch.targetRegex.test(`apps/server/dist/client/assets/${menuName}`), "CONTEXT_MENU_MODULE 要是 contextMenuPatch 补导出的那个模块");
       const menu = before.read(`apps/server/dist/client/assets/${menuName}`).toString("utf8");
-      const menuShow = exportsOf(menu).get("r");
-      assert(menuShow && new RegExp(`function ${escRe(menuShow)}\\([\\w$]+,[\\w$]+,[\\w$]+\\)\\{return [\\w$]+\\(\\),new Promise`).test(menu), "右键菜单模块的导出变了");
-      // showConfirm 动态引入 T3 的确认框：导出名 h 是 confirm(message, { variant })，没有确认框挂载时返回 undefined
+      const [, menuShow, menuExport] = /export\{([\w$]+) as ([\w$]+)\};/.exec(contextMenuPatch.apply(""));
+      assert(coreSrc.includes(`m.${menuExport}(items, position)`), "host.contextMenu 要调用补出去的导出名");
+      assert(new RegExp(`function ${escRe(menuShow)}\\([\\w$]+,[\\w$]+,[\\w$]+\\)\\{return [\\w$]+\\(\\),new Promise`).test(menu) && menu.includes(`.showContextMenu(e,t,n):${menuShow}(e,t,n)`), "右键菜单函数变了（要是桌面版以外用的那个）");
+      // showConfirm 动态引入 T3 的确认框：导出名 aw 是 confirm(message, { variant })，没有确认框挂载时返回 undefined
       const confirmName = /CONFIRM_MODULE = "\.\/([\w.-]+)"/.exec(coreSrc)[1];
       const confirmSrc = before.read(`apps/server/dist/client/assets/${confirmName}`).toString("utf8");
-      const confirmFn = exportsOf(confirmSrc).get("h");
+      const confirmExp = /\(await m\.([\w$]+)\(message, options\)\)/.exec(coreSrc)[1];
+      const confirmFn = exportsOf(confirmSrc).get(confirmExp);
       assert(confirmFn && new RegExp(`function ${escRe(confirmFn)}\\(e,t\\)\\{if\\([\\w$]+\\.size!==0\\)return new Promise\\(n=>\\{let r=\\{message:e,variant:t\\?\\.variant`).test(confirmSrc), "确认框模块的导出变了");
       const toastName = /TOAST_MODULE = "\.\/([\w.-]+)"/.exec(coreSrc)[1];
       const { appearancePatch } = require("../lib/patch.cjs");
@@ -289,32 +295,61 @@ if (officialVersion === T3_VERSION) {
       assert.equal(field("awaiting"), /awaitingUser:(.*?),awaitingRequestId:/.exec(chatSrc)?.[1], "awaiting 要照抄原生时间线的 awaitingUser");
       assert.equal(field("compacting"), /isCompacting:([\w$]+),awaitingUser:/.exec(chatSrc)?.[1], "compacting 要是原生时间线的 isCompacting");
       assert.equal(field("context"), /sources:[^,]+,contextWindow:([\w$]+)\}/.exec(chatSrc)?.[1], "context 要是输入框 Context 一栏用的 contextWindow");
-      // 后台补丁接回 Antigravity 额度：插进去的代码用到的 Effect / SubscriptionRef 函数要是这个模块按这些名字导入的，
-      // 局部变量要在 driver / provider 里先声明（未声明的名字语法照样通过，到 T3 后台启动或读额度时才报 ReferenceError）
-      const { serverPatch, AGY_MARKER } = require("../lib/patch-server.cjs");
+      // 后台补丁接回 Antigravity 额度。0.1.15 的后台模块是压缩过的，插进去的代码按 patch-server.cjs 里三张表的名字写：
+      // Effect 函数要是这个模块从 Effect 导入的那个公开函数，局部变量要是 driver / provider 里真的那个
+      // （名字错了语法照样通过，到 T3 后台启动或读额度时才报 ReferenceError，或者拿到别的值）
+      const { serverPatch, AGY_MARKER, RESET_USAGE, PROVIDER_CALL, EFFECT, DRIVER_LOCALS, PROVIDER_LOCALS } = require("../lib/patch-server.cjs");
       const serverSrc = before.read(findOne(before, serverPatch.targetRegex, serverPatch.label)).toString("utf8");
-      const serverImports = new Map([...serverSrc.matchAll(/import \{([^}]*)\} from "\.\/([\w.-]+)"/g)].flatMap(([, names, file]) => names.split(",").map((x) => { const [exp, alias = exp] = x.trim().split(" as "); return [alias.trim(), file]; })));
-      for (const n of ["gen", "promise", "option", "map$2", "scope", "suspend", "orElseSucceed", "ignoreCause", "forkIn"]) {
-        assert.match(serverImports.get(n) ?? "", /^Schema-[\w-]+\.mjs$/, `T3 后台模块没有从 Effect 导入 ${n}`);
+      const serverImports = new Map([...serverSrc.matchAll(/import\{([^}]*)\}from"\.\/([\w.-]+)"/g)].flatMap(([, names, file]) => names.split(",").map((x) => { const [exp, alias = exp] = x.split(" as "); return [alias, { exp, file }]; })));
+      const distSrc = (file) => before.read(`apps/server/dist/${file}`).toString("utf8");
+      const exportLocals = (src) => new Map([...src.matchAll(/export\{([^}]*)\}/g)].flatMap((m) => m[1].split(",").map((x) => { const [l, e = l] = x.split(" as "); return [e, l]; })));
+      const PROVIDER_SCOPE_TAG = "fd"; // provider 里 _=yield*fd：Effect.scope
+      for (const [name, alias] of Object.entries({ ...EFFECT, scope: PROVIDER_SCOPE_TAG })) {
+        const imp = serverImports.get(alias);
+        assert.match(imp?.file ?? "", /^Schema-[\w-]+\.mjs$/, `T3 后台模块的 ${alias} 不是从 Effect 导入的`);
+        const src = distSrc(imp.file);
+        // rolldown 给 Effect 模块造的命名空间对象：{ gen: () => 本地名, … }，键就是 Effect 的公开 API 名
+        const ns = /var [\w$]+=\/\* @__PURE__ \*\/ [\w$]+\(\{([^}]*runPromise:\(\)=>[^}]*)\}\)/.exec(src);
+        assert(ns, `${imp.file} 里找不到 Effect 的命名空间对象`);
+        const member = new RegExp(`(?:^|,)${name}:\\(\\)=>([\\w$]+)(?:,|$)`).exec(ns[1])?.[1];
+        assert.equal(exportLocals(src).get(imp.exp), member, `T3 后台模块的 ${alias} 不是 Effect.${name}`);
       }
-      const provider = serverSrc.slice(serverSrc.indexOf('const makeAntigravityProvider = fn("makeAntigravityProvider")'), serverSrc.indexOf("// src/provider/antigravityUsageLimits.ts"));
-      assert(provider.length > 0 && provider.length < 20000, "Antigravity provider 的范围变了");
-      // 插在 resetUsage 后面的重读要用 provider 自己的 resetUsage / refreshUsage / scope$10；refreshUsage 读的是 driver 给的 probeUsage
-      for (const decl of ["const scope$10 = yield* scope;", 'const refreshUsage = fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {', "yield* run(usageRead, options.probeUsage.pipe(", "const resetUsage = gen(function* () {", "if (!settings.enabled) return yield* getSnapshot;"]) {
+      // provider：插在 resetUsage 后面的重读用 provider 自己的 settings / options / refreshUsage / resetUsage / scope；refreshUsage 读的是 driver 给的 probeUsage
+      const providerAt = serverSrc.indexOf("(`makeAntigravityProvider`)(function*(e,t){");
+      const provider = serverSrc.slice(providerAt, serverSrc.indexOf("`checkAntigravityProvider`", providerAt) + 120); // 到健康检查开头（停用时直接返回快照那句）
+      assert(providerAt > 0 && provider.length > 0 && provider.length < 20000, "Antigravity provider 的范围变了");
+      const P = PROVIDER_LOCALS;
+      assert(provider.startsWith(`(\`makeAntigravityProvider\`)(function*(${P.settings},${P.options}){`), "provider 的参数变了");
+      for (const decl of [`,${P.scope}=yield*${PROVIDER_SCOPE_TAG},`, `,${P.refreshUsage}=L(\`AntigravityProvider.refreshUsage\`)(function*(e=!1){`, `yield*run(m,Qs(v,${P.options}.probeUsage)`, `${EFFECT.ignoreCause}({log:!0}),${EFFECT.forkIn}(${P.scope})`, RESET_USAGE, `,${P.resetUsage}=z(function*(){`, `if(!${P.settings}.enabled)return yield*p`]) {
         assert(provider.includes(decl), `Antigravity provider 里没有 ${decl}`);
       }
-      const driver = serverSrc.slice(serverSrc.indexOf('create: fn("AntigravityDriver.create")'), serverSrc.indexOf("const provider = yield* makeAntigravityProvider(settings, {"));
-      assert(driver.length > 0 && driver.length < 30000, "Antigravity driver 的范围变了");
-      assert(serverSrc.includes('create: fn("AntigravityDriver.create")(function* ({ instanceId, '), "Antigravity driver 的参数里没有 instanceId");
-      for (const decl of ["installation.resolve(settings.binaryPath, processEnvironment)", "auth.authMethod", "const processEnvironment = ", "const profileDirectory = ", "const fileSystem = yield* FileSystem;", "const path = yield* Path$1;", "const usage = yield* makeAntigravityUsageProbe({"]) {
+      // driver：插进去的读取用到的局部变量按 0.1.14 可读版对照
+      const driverAt = serverSrc.indexOf("(`AntigravityDriver.create`)(function*({instanceId:e,");
+      const driver = serverSrc.slice(driverAt, serverSrc.indexOf(PROVIDER_CALL, driverAt));
+      assert(driverAt > 0 && driver.length > 0 && driver.length < 30000, "Antigravity driver 的范围变了");
+      const D = DRIVER_LOCALS;
+      for (const decl of [
+        `({instanceId:${D.instanceId},`,
+        `${D.settings}={...o,enabled:i}`,
+        `${D.auth}={authMethod:${D.settings}.authMethod,`,
+        `=resolveAntigravityUserHome(ee,${D.processEnvironment},`, // userHome 由 processEnvironment 算
+        `${D.profileDirectory}=E.profile,`,
+        `=${D.path}.join(${D.profileDirectory},\`t3-runtime-modes.json\`)`,
+        `yield*${D.fileSystem}.readFileString(re)`,
+        `${D.installation}.resolve(${D.settings}.binaryPath,${D.processEnvironment}).pipe(${EFFECT.option})`,
+        `${D.usage}=yield*xP({profileDirectory:${D.profileDirectory},authMethod:${D.auth}.authMethod,environment:${D.processEnvironment},`,
+        `.pipe(P(e=>e.enableProviderUpdateChecks),${EFFECT.orElseSucceed}(()=>!0))`,
+      ]) {
         assert(driver.includes(decl), `Antigravity driver 里没有 ${decl}`);
       }
+      assert(serverSrc.includes("xP=L(`makeAntigravityUsageProbe`)"), "usage 要是 makeAntigravityUsageProbe 的结果");
+      assert(serverSrc.includes(`${PROVIDER_CALL.slice(0, -2)}`) && serverSrc.includes(`probeUsage:${D.usage}.probe,usageAccess:a,clearUsage:${D.usage}.clear,`), "driver 交给 provider 的读取变了");
       // “还没登录”和 T3 自己的读取认的是同一个 token 文件
-      assert(serverSrc.includes('const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");'), "T3 认 Antigravity 登录的 token 文件换了");
+      assert(serverSrc.includes("=n.join(e.profileDirectory,`antigravity-acp`,`antigravity-oauth-token`)"), "T3 认 Antigravity 登录的 token 文件换了");
       // 没有扩展接手时照 T3 自己读：T3 的读取要留着
       const patchedServer = serverPatch.apply(serverSrc);
-      assert(patchedServer.includes(AGY_MARKER) && patchedServer.includes("probeUsage: t3xUsageProbe,\n") && patchedServer.includes("return yield* usage.probe;"), "额度补丁没有打上");
-      assert(patchedServer.includes("const makeAntigravityUsageProbe = fn(") && patchedServer.includes("clearUsage: usage.clear,"), "T3 自己的读取不该被去掉");
+      assert(patchedServer.includes(AGY_MARKER) && patchedServer.includes("probeUsage:t3xUsageProbe,") && patchedServer.includes(`return yield*${D.usage}.probe;`), "额度补丁没有打上");
+      assert(patchedServer.includes("xP=L(`makeAntigravityUsageProbe`)") && patchedServer.includes(`clearUsage:${D.usage}.clear,`), "T3 自己的读取不该被去掉");
       // 宿主运行时绑定的 React / jsx / 档位选项函数，要是这个模块顶层真有的名字（未声明的名字到启动时才报 ReferenceError）
       const bind = /\}\)\(\{React:([\w$]+),jsx:([\w$]+),choices:([\w$]+),agent:\{commands:([\w$]+),useCommand:([\w$]+),useThreads:([\w$]+),useProjects:([\w$]+)\},portal:([\w$]+)\.createPortal,atoms:\{registry:([\w$]+),server:([\w$]+),t3:\{([^}]*)\}\},version:"[\d.]+"\}/.exec(runtime());
       assert(bind, "找不到宿主运行时的 bind");
@@ -341,9 +376,11 @@ if (officialVersion === T3_VERSION) {
         return at < 0 ? "" : mod.slice(at, end < 0 ? at + 400 : Math.min(end + 1, at + max));
       };
       const [, , , , commands, useCommand, useThreads, useProjects] = bind;
-      assert(chatSrc.includes(`${commands}.startTurn`), "commands 要是带 startTurn 的会话命令（输入框发送用的那个）");
-      assert.match(importsOf.get(commands)?.file ?? "", /^issuePresentation-/, "commands 要从 issuePresentation 模块导入");
-      assert.match(importsOf.get(useCommand)?.file ?? "", /^composerDraftUploads-/, "useCommand 要从 composerDraftUploads 模块导入");
+      // 按完整的名字找：压缩后的短名字（比如 a）会是别的名字（oa）的后缀，includes 会认错
+      const uses = (name, member) => new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}\\.${member.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(chatSrc);
+      assert(uses(commands, "startTurn"), "commands 要是带 startTurn 的会话命令（输入框发送用的那个）");
+      assert.match(importsOf.get(commands)?.file ?? "", /^collapsible-/, "commands 要从 collapsible 模块导入");
+      assert.match(importsOf.get(useCommand)?.file ?? "", /^main-/, "useCommand 要从 main 模块导入");
       assert.match(exportBody(importsOf.get(useCommand).file, importsOf.get(useCommand).exp), /requiredScope/, "useCommand 要是带权限检查的命令 hook");
       assert.match(exportBody(importsOf.get(useThreads).file, importsOf.get(useThreads).exp), /visibleThreadShellsAtom/, "useThreads 要读 visibleThreadShellsAtom");
       assert.match(exportBody(importsOf.get(useProjects).file, importsOf.get(useProjects).exp), /projectsAtom/, "useProjects 要读 projectsAtom");
@@ -352,25 +389,26 @@ if (officialVersion === T3_VERSION) {
       const [, , , , , , , , portalNs, registry, serverAtoms] = bind;
       assert(chatSrc.includes(`(0,${portalNs}.createPortal)(`), "portal 要是 T3 自己用来 createPortal 的 react-dom");
       const regImport = importsOf.get(registry);
-      assert.match(regImport?.file ?? "", /^button-/, "registry 要从 button 模块导入");
+      assert.match(regImport?.file ?? "", /^diffRendering-/, "registry 要从 diffRendering 模块导入");
       const utilsSrc = before.read(`apps/server/dist/client/assets/${regImport.file}`).toString("utf8");
       const regLocal = new Map([...utilsSrc.matchAll(/export\{([^}]*)\}/g)].flatMap((m) => m[1].split(",").map((x) => { const [l, e = l] = x.split(" as "); return [e, l]; }))).get(regImport.exp);
       assert(regLocal && utilsSrc.includes(`.Provider,{value:${regLocal}}`), "registry 要是交给 React 的那个 atom registry");
-      assert(chatSrc.includes(`${registry}.subscribe(`) && chatSrc.includes(`${registry}.get(`), "registry 要有 get / subscribe");
-      assert.match(importsOf.get(serverAtoms)?.file ?? "", /^themePalette-/, "server 要从 themePalette 模块导入");
-      assert(chatSrc.includes(`${serverAtoms}.configValueAtom(`), "server 要是各环境的后台数据 atom（T3 自己用它读 configValueAtom）");
+      // 0.1.15 的聊天模块只经 hook 用它；在它所在的模块里看（registry 是单字母名字，在聊天模块里搜会撞上局部变量）
+      assert(utilsSrc.includes(`${regLocal}.subscribe(`) && utilsSrc.includes(`${regLocal}.get(`), "registry 要有 get / subscribe");
+      assert.match(importsOf.get(serverAtoms)?.file ?? "", /^diffRendering-/, "server 要从 diffRendering 模块导入");
+      assert(uses(serverAtoms, "configValueAtom("), "server 要是各环境的后台数据 atom（T3 自己用它读 configValueAtom）");
       // apiVersion 8：host.t3.atoms 的每一组，要从预期的模块导入，而且 T3 自己在这个模块里按文档写的用途用它
       assert.equal(t3Atoms.server, serverAtoms, "host.t3.atoms.server 要和 bind.atoms.server 是同一组");
       const T3_ATOM_ORIGINS = {
-        threads: [/^issuePresentation-/, "threadShellAtom("],
-        threadStatus: [/^issuePresentation-/, "statusAtom("],
-        shells: [/^presentation-/, "stateValueAtom("],
-        environments: [/^presentation-/, "presentationsAtom)"],
-        catalog: [/^catalog-/, "sessionGenerationAtom,"],
+        threads: [/^collapsible-/, "threadShellAtom("],
+        threadStatus: [/^collapsible-/, "statusAtom("],
+        shells: [/^diffRendering-/, "stateValueAtom("],
+        environments: [/^diffRendering-/, "presentationsAtom)"],
+        catalog: [/^diffRendering-/, "sessionGenerationAtom,"],
       };
       // threadState 是宿主自己补 import 的（这个模块没用它）：沿导出往回找到 T3 的会话详情 atom 工厂
       const stateImport = importsOf.get(t3Atoms.threadState);
-      assert.match(stateImport?.file ?? "", /^issuePresentation-/, "threadState 要从 issuePresentation 模块导入");
+      assert.match(stateImport?.file ?? "", /^collapsible-/, "threadState 要从 collapsible 模块导入");
       const entSrc = before.read(`apps/server/dist/client/assets/${stateImport.file}`).toString("utf8");
       const localOfExport = (src, exp) => new Map([...src.matchAll(/export\{([^}]*)\}/g)].flatMap((m) => m[1].split(",").map((s) => { const [l, e = l] = s.split(" as "); return [e, l]; }))).get(exp);
       const esc = (s) => s.replace(/\$/g, "\\$");
@@ -388,19 +426,21 @@ if (officialVersion === T3_VERSION) {
       assert.deepEqual(Object.keys(t3Atoms).sort(), ["server", "threadState", ...Object.keys(T3_ATOM_ORIGINS)].sort(), "host.t3.atoms 的组和文档不一致");
       for (const [key, [file, use]] of Object.entries(T3_ATOM_ORIGINS)) {
         assert.match(importsOf.get(t3Atoms[key])?.file ?? "", file, `host.t3.atoms.${key} 要从 ${file} 模块导入`);
-        assert(chatSrc.includes(`${t3Atoms[key]}.${use}`), `host.t3.atoms.${key} 里没有 ${use.slice(0, -1)}`);
+        assert(uses(t3Atoms[key], use), `host.t3.atoms.${key} 里没有 ${use.slice(0, -1)}`);
       }
       // 文档里写的环境信息形状（菜单栏会话按它标环境）：presentationsAtom 是 Map<环境 id, { entry: { target: { _tag, label } }, connection: { phase } }>
       const envSrc = before.read(`apps/server/dist/client/assets/${importsOf.get(t3Atoms.environments).file}`).toString("utf8");
       for (const want of [/presentationsAtom:[\w$]+\(/, /providersByEnvironmentAtom:[\w$]+\(/, /s=\{entry:r,connection:/, /e\.target\._tag===`PrimaryConnectionTarget`/]) assert(want.test(envSrc), `环境展示模块里没有 ${want}`);
-      assert([...before.files.keys()].some((k) => /\/_chat\.usage-[\w-]+\.js$/.test(k) && before.read(k).toString("utf8").includes("label:a.entry.target.label,isConnected:r")), "T3 用量页不再按 entry.target.label 取环境名");
-      assert([...before.files.keys()].some((k) => /\/runtime-[\w-]+\.js$/.test(k) && /usageSummary:[\w$]+\([\w$]+,\{label:`environment-data:server:usage-summary`/.test(before.read(k).toString("utf8"))), "后台数据 atom 里没有 usageSummary");
-      assert([...before.files.keys()].some((k) => /\/runtime-[\w-]+\.js$/.test(k) && /usageModelFilterAtom:[\w$]+,/.test(before.read(k).toString("utf8")) && before.read(k).toString("utf8").includes("environment-data:server:usage-model-filter:")), "后台数据 atom 里没有 usageModelFilterAtom（useUsage 要把 T3 设置里的模型过滤合进查询）");
+      assert([...before.files.keys()].some((k) => /\/_chat\.usage-[\w-]+\.js$/.test(k) && /label:a\.entry\.target\.label,(?:pinned:[^,]+,)?isConnected:r/.test(before.read(k).toString("utf8"))), "T3 用量页不再按 entry.target.label 取环境名");
+      // 0.1.15 起后台数据 atom 在 diffRendering 里（0.1.14 在 runtime-*）
+      const serverAtomsSrc = before.read(`apps/server/dist/client/assets/${importsOf.get(serverAtoms).file}`).toString("utf8");
+      assert(/usageSummary:[\w$]+\([\w$]+,\{label:`environment-data:server:usage-summary`/.test(serverAtomsSrc), "后台数据 atom 里没有 usageSummary");
+      assert(/usageModelFilterAtom:[\w$]+,/.test(serverAtomsSrc) && serverAtomsSrc.includes("environment-data:server:usage-model-filter:"), "后台数据 atom 里没有 usageModelFilterAtom（useUsage 要把 T3 设置里的模型过滤合进查询）");
       // 多环境用量合并（host/usage.js mergeUsageSummaries）是照 T3 用量页的规则写的：和安装包里 T3 自己的合并函数对一遍
       {
         const usageKey = [...before.files.keys()].find((k) => /\/_chat\.usage-[\w-]+\.js$/.test(k));
         const usagePage = before.read(usageKey).toString("utf8");
-        // 用量页里 return X(n,6) 的 X（协议版本 6）；0.1.14 起它在 issuePresentation 这个大模块里，导入一律换成万能替身再执行，只拿这个纯函数
+        // 用量页里 return X(n,6) 的 X（协议版本 6）；它在一个大模块里（0.1.14 是 issuePresentation），导入一律换成万能替身再执行，只拿这个纯函数
         const mergeAlias = /return ([\w$]+)\(n,6\)/.exec(usagePage)?.[1];
         const mergeImport = mergeAlias && new RegExp(`import\\{[^}]*\\b([\\w$]+) as ${mergeAlias.replace(/\$/g, "\\$")}\\b[^}]*\\}from"\\./([\\w.-]+\\.js)"`).exec(usagePage);
         assert(mergeImport, "T3 用量页不再用协议版本 6 的合并函数");
@@ -427,7 +467,7 @@ if (officialVersion === T3_VERSION) {
         }
       }
       const added = [...appearancePatch.apply("").matchAll(/import\{([^}]*)\}from"\.\/([^"]+)"/g)];
-      for (const want of ["button-", "skeleton-", "alert-", "empty-", "settingsLayout-"]) assert(added.some((m) => m[2].startsWith(want)), `appearancePatch 没有从 ${want}* 导入`);
+      for (const want of ["diffRendering-", "kbd-", "sourceControlAppAccessToast-", "settingsLayout-"]) assert(added.some((m) => m[2].startsWith(want)), `appearancePatch 没有从 ${want}* 导入`);
       for (const [, names, file] of added) {
         const mod = before.read(`apps/server/dist/client/assets/${file}`).toString("utf8");
         const exported = new Set([...mod.matchAll(/export\{([^}]*)\}/g)].flatMap((m) => m[1].split(",").map((s) => s.split(" as ").pop())));
@@ -469,14 +509,18 @@ if (officialVersion === T3_VERSION) {
         InputGroupAddon: slot("input-group-addon"),
         Alert: slot("alert"),
         AlertDescription: slot("alert-description"),
+        Skeleton: slot("skeleton"),
+        InputGroupInput: (b) => b.includes("unstyled:!0,"),
       })) {
         const imp = appearanceImports.get(ui[key]);
         assert(imp && is(exportBody(imp.file, imp.exp, 8000)), `外观页的 ${ui[key]}（${imp?.file} 的 ${imp?.exp}）不是 ${key}`);
       }
-      // 没有自己 data-slot 的几个按来源模块认；toast 管理器要是 showToast 用的那个（TOAST_MODULE 的导出 y），外观页报错也用它
-      assert.match(appearanceImports.get(ui.Select)?.file ?? "", /^select-/, "Select 不是从 select 模块导入的");
-      assert.match(appearanceImports.get(ui.InputGroupInput)?.file ?? "", /^input-group-/, "InputGroupInput 不是从 input-group 模块导入的");
-      assert.deepEqual(appearanceImports.get(ui.toast), { exp: "y", file: toastName }, "toast 管理器不是 TOAST_MODULE 的导出 y");
+      // Select 没有自己的 data-slot：要和 SelectTrigger 从同一个模块导入，而且是包着 actionsRef 的那个根组件；
+      // toast 管理器要是 showToast 用的那个（TOAST_MODULE 的导出），外观页报错也用它
+      const selectImp = appearanceImports.get(ui.Select);
+      assert(selectImp?.file === appearanceImports.get(ui.SelectTrigger)?.file && exportBody(selectImp.file, selectImp.exp).includes("actionsRef:"), "Select 不是 select 的根组件");
+      const toastExp = /toastModule\.then\(\(m\) => m\.([\w$]+)\.add\(toast\)\)/.exec(coreSrc)[1];
+      assert.deepEqual(appearanceImports.get(ui.toast), { exp: toastExp, file: toastName }, `toast 管理器不是 TOAST_MODULE 的导出 ${toastExp}`);
       assert(appearance.includes(`${ui.toast}.add(`), "外观页不再用 toast 管理器的 add");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -492,12 +536,29 @@ if (officialVersion === T3_VERSION) {
     try {
       for (const key of asar.files.keys()) if (/^apps\/server\/dist\/[^/]+\.mjs$/.test(key)) fs.writeFileSync(path.join(dir, path.basename(key)), asar.read(key));
       const serverFile = path.join(dir, path.basename(findOne(asar, serverPatch.targetRegex, serverPatch.label)));
-      const hooks = "export const t3xTest = { makeAntigravityProvider, ProviderHost, gen, sync, promise, succeed, suspend, option, orElseSucceed, fail: fail$2, sleep, scoped, provideService, forkIn, runForEach, scope, empty: empty$5 };";
-      fs.writeFileSync(serverFile, `${serverPatch.apply(fs.readFileSync(serverFile, "utf8"))}\n${hooks}\n`);
+      const src = fs.readFileSync(serverFile, "utf8");
+      // 0.1.15 压缩过：provider 按名字标签找；ProviderHost 是 runtimeLayer 导出的类（类名保留着），找这个模块导入它用的名字；
+      // provider 自己用的空 Stream（streamSettings）当假宿主的 settings.subscribe。Effect 函数由 agy-provider.mjs 从 Effect 命名空间对象取
+      const provider = /const ([\w$]+)=[\w$]+\(`makeAntigravityProvider`\)/.exec(src)[1];
+      const host = [...src.matchAll(/import\{([^}]*)\}from"\.\/(runtimeLayer-[\w-]+\.mjs)"/g)].flatMap(([, names, file]) => {
+        const exp = new Map([...fs.readFileSync(path.join(dir, file), "utf8").matchAll(/export\{([^}]*)\}/g)].flatMap((m) => m[1].split(",").map((x) => { const [l, e = l] = x.split(" as "); return [e, l]; })));
+        return names.split(",").map((x) => x.split(" as ")).filter(([e]) => exp.get(e) === "ProviderHost").map(([e, l = e]) => l);
+      })[0];
+      const empty = /streamSettings:([\w$]+),/.exec(src.slice(src.indexOf("(`makeAntigravityProvider`)")))[1];
+      assert(provider && host && empty, "找不到测试要用的 provider / ProviderHost / 空 Stream");
+      fs.writeFileSync(serverFile, `${serverPatch.apply(src)}\nexport const t3xTest = { makeAntigravityProvider: ${provider}, ProviderHost: ${host}, empty: ${empty} };\n`);
       const schemaFile = path.join(dir, fs.readdirSync(dir).find((f) => /^Schema-[\w-]+\.mjs$/.test(f)));
+      // Stream.runForEach（订阅 provider 发布的快照用）：Stream 模块没有命名空间对象，按实现认，
+      // 0.1.14 可读版是 dual(2, (self, f) => runForEach$1(self.channel, (arr) => { let i = 0; return whileLoop$1({ while: () => i < arr.length, body: () => f(arr[i++]), … }) }))
+      const streamFile = path.join(dir, fs.readdirSync(dir).find((f) => /^Stream-[\w-]+\.mjs$/.test(f)));
+      const streamSrc = fs.readFileSync(streamFile, "utf8");
+      const forEachLocals = [...streamSrc.matchAll(/([\w$]+)=\/\*#__PURE__\*\/ [\w$]+\(2,\(e,t\)=>[\w$]+\(e\.channel,e=>\{let n=0;return [\w$]+\(\{while:\(\)=>n<e\.length,body:\(\)=>t\(e\[n\+\+\]\),/g)].map((m) => m[1]);
+      assert.equal(forEachLocals.length, 1, "Stream 模块里认不出唯一的 runForEach");
+      const runForEach = [...streamSrc.matchAll(/export\{([^}]*)\}/g)].flatMap((m) => m[1].split(",").map((x) => x.split(" as "))).find(([l]) => l === forEachLocals[0])?.[1];
+      assert(runForEach, "runForEach 没有导出");
       const env = { ...process.env };
       delete env.T3X_SERVER_DIR;
-      const r = require("node:child_process").spawnSync(process.execPath, ["--no-warnings", path.join(__dirname, "agy-provider.mjs"), serverFile, schemaFile], { encoding: "utf8", env, timeout: 120_000 });
+      const r = require("node:child_process").spawnSync(process.execPath, ["--no-warnings", path.join(__dirname, "agy-provider.mjs"), serverFile, schemaFile, streamFile, runForEach], { encoding: "utf8", env, timeout: 120_000 });
       assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
       assert.match(r.stdout, /^ok$/m);
     } finally {
