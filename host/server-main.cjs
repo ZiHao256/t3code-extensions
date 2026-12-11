@@ -49,6 +49,57 @@ const t3xServerMain = (() => {
     if (!fs.lstatSync(p).isDirectory()) fail(`${p} 不是目录（可能是符号链接），不往里写也不清理`);
   }
 
+  // 逐级 lstat 递归删除，绝不跟随符号链接或 Windows 目录联接（junction）。
+  // 不能直接依赖 fs.rmSync({ recursive: true })：在 Electron 44 / Node 24.22 的 Windows 运行时里，
+  // binding.rmSync 会穿透 NTFS junction 删除目标目录里的文件，且悬空 junction 会导致目录删不掉。
+  function removeTreeSync(p) {
+    let st;
+    try {
+      st = fs.lstatSync(p);
+    } catch (error) {
+      if (error.code === "ENOENT") return;
+      throw error;
+    }
+    if (st.isSymbolicLink()) {
+      try {
+        fs.unlinkSync(p);
+      } catch (error) {
+        if (error.code === "ENOENT") return;
+        if (process.platform === "win32" && (error.code === "EPERM" || error.code === "EISDIR")) {
+          try {
+            fs.rmdirSync(p);
+          } catch (err) {
+            if (err.code !== "ENOENT") throw err;
+          }
+          return;
+        }
+        throw error;
+      }
+      return;
+    }
+    if (st.isDirectory()) {
+      let names;
+      try {
+        names = fs.readdirSync(p);
+      } catch (error) {
+        if (error.code === "ENOENT") return;
+        throw error;
+      }
+      for (const name of names) removeTreeSync(path.join(p, name));
+      try {
+        fs.rmdirSync(p);
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      return;
+    }
+    try {
+      fs.unlinkSync(p);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+
   /** 写入启用的后台脚本和索引，清掉旧版本；卸载了的扩展连同数据目录一起删。返回每个扩展收下的 sha256。 */
   function sync(dir, payload) {
     check(payload);
@@ -71,14 +122,14 @@ const t3xServerMain = (() => {
     const current = new Map(entries.map((e) => [e.id, path.basename(e.file)]));
     for (const id of fs.readdirSync(codeRoot)) {
       const sub = path.join(codeRoot, id);
-      if (!current.has(id)) fs.rmSync(sub, { recursive: true, force: true });
-      else for (const f of fs.readdirSync(sub)) if (f !== current.get(id)) fs.rmSync(path.join(sub, f), { recursive: true, force: true });
+      if (!current.has(id)) removeTreeSync(sub);
+      else for (const f of fs.readdirSync(sub)) if (f !== current.get(id)) removeTreeSync(path.join(sub, f));
     }
-    // rmSync 不跟随符号链接：扩展在数据目录里建的链接只删链接本身。卸载了的扩展，输出目录（apiVersion 5）一起删。
-    for (const id of fs.readdirSync(dataRoot)) if (!payload.installed.includes(id)) fs.rmSync(path.join(dataRoot, id), { recursive: true, force: true });
+    // 扩展在数据目录和输出目录里可能建符号链接或 Windows junction（如 agy-usage）：逐级 lstat 只删链接本身。
+    for (const id of fs.readdirSync(dataRoot)) if (!payload.installed.includes(id)) removeTreeSync(path.join(dataRoot, id));
     const outRoot = outputRoot(dir);
     if (fs.existsSync(outRoot) && fs.lstatSync(outRoot).isDirectory()) {
-      for (const id of fs.readdirSync(outRoot)) if (!payload.installed.includes(id)) fs.rmSync(path.join(outRoot, id), { recursive: true, force: true });
+      for (const id of fs.readdirSync(outRoot)) if (!payload.installed.includes(id)) removeTreeSync(path.join(outRoot, id));
     }
     return { extensions: entries.map(({ id, sha256 }) => ({ id, sha256 })) };
   }
