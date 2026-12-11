@@ -33,7 +33,8 @@ module.exports = (test) => {
     assert.equal(serverMain.serverDir({}, "/Users/u", false), path.join("/Users/u", ".t3", "userdata", "t3x-server"));
     assert.equal(serverMain.serverDir({}, "/Users/u", true), path.join("/Users/u", ".t3", "dev", "t3x-server"));
     assert.equal(serverMain.serverDir({ T3CODE_HOME: " /tmp/h " }, "/Users/u", true), path.join("/tmp/h", "userdata", "t3x-server")); // 和 T3 一样：设了 T3CODE_HOME 就不用 dev
-    const dir = tmp("t3x-main-");
+    const base = tmp("t3x-main-");
+    const dir = path.join(base, "t3x-server");
     try {
       for (const bad of [null, { installed: ["../x"], extensions: [] }, { installed: ["a1"], extensions: [{ id: "b1", version: "1", code: "" }] }, { installed: ["a1"], extensions: [{ id: "a1", version: "1", code: 1 }] }, { installed: ["a1"], extensions: [{ id: "a1", version: "1", code: "x".repeat((5 << 20) + 1) }] }]) {
         assert.throws(() => serverMain.sync(dir, bad), /t3x:/, JSON.stringify(bad)?.slice(0, 80));
@@ -44,17 +45,29 @@ module.exports = (test) => {
       const index = JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8"));
       assert.deepEqual(index.extensions, [{ id: "a1", version: "1.0.0", file: `code/a1/${sha(v1)}.mjs`, sha256: sha(v1) }]);
       assert.equal(fs.readFileSync(path.join(dir, index.extensions[0].file), "utf8"), v1);
+      const dirLinkType = process.platform === "win32" ? "junction" : undefined;
       fs.mkdirSync(path.join(dir, "data", "a1"), { recursive: true });
-      fs.mkdirSync(path.join(dir, "data", "b1"), { recursive: true });
+      fs.mkdirSync(path.join(dir, "data", "b1", "home", ".gemini"), { recursive: true });
+      const outDir = serverMain.outputDir(serverMain.outputRoot(dir), "b1");
+      fs.mkdirSync(path.join(outDir, "sub"), { recursive: true });
       const outside = tmp("t3x-outside-");
+      fs.mkdirSync(path.join(outside, "nested"), { recursive: true });
       fs.writeFileSync(path.join(outside, "keep.txt"), "x");
-      fs.symlinkSync(outside, path.join(dir, "data", "b1", "link"));
+      fs.writeFileSync(path.join(outside, "nested", "keep2.txt"), "y");
+      const gone = tmp("t3x-gone-");
+      fs.symlinkSync(outside, path.join(dir, "data", "b1", "link"), dirLinkType);
+      fs.symlinkSync(outside, path.join(dir, "data", "b1", "home", ".gemini", "antigravity-cli"), dirLinkType);
+      fs.symlinkSync(gone, path.join(dir, "data", "b1", "dangling"), dirLinkType);
+      fs.rmdirSync(gone);
+      fs.symlinkSync(outside, path.join(outDir, "sub", "link"), dirLinkType);
       const v2 = "export function activate(){ return () => {}; }";
       serverMain.sync(dir, { installed: ["a1"], extensions: [{ id: "a1", version: "1.1.0", code: v2 }] });
       assert.deepEqual(fs.readdirSync(path.join(dir, "code", "a1")), [`${sha(v2)}.mjs`], "旧版本要删掉");
       assert(fs.existsSync(path.join(dir, "data", "a1")), "停用、升级不删数据");
       assert(!fs.existsSync(path.join(dir, "data", "b1")), "卸载了的扩展删数据");
-      assert(fs.existsSync(path.join(outside, "keep.txt")), "删数据目录不能跟着符号链接删到外面");
+      assert(!fs.existsSync(outDir), "卸载了的扩展删输出目录");
+      assert(fs.existsSync(path.join(outside, "keep.txt")), "删数据目录不能跟着符号链接或 junction 删到外面");
+      assert(fs.existsSync(path.join(outside, "nested", "keep2.txt")), "嵌套符号链接或 junction 指向的子目录内容不能被删");
       fs.rmSync(outside, { recursive: true, force: true });
       serverMain.sync(dir, { installed: ["a1"], extensions: [] }); // 停用
       assert(!fs.existsSync(path.join(dir, "code", "a1")) && fs.existsSync(path.join(dir, "data", "a1")), "停用：删代码、留数据");
@@ -64,19 +77,20 @@ module.exports = (test) => {
       const elsewhere = tmp("t3x-elsewhere-");
       fs.mkdirSync(path.join(elsewhere, "victim"));
       fs.rmSync(path.join(dir, "data"), { recursive: true, force: true });
-      fs.symlinkSync(elsewhere, path.join(dir, "data"));
+      fs.symlinkSync(elsewhere, path.join(dir, "data"), dirLinkType);
       assert.throws(() => serverMain.sync(dir, { installed: [], extensions: [] }), /不是目录/);
       assert(fs.existsSync(path.join(elsewhere, "victim")), "不能删到 data 链接指向的目录里");
-      fs.rmSync(path.join(dir, "data"));
+      fs.unlinkSync(path.join(dir, "data"));
       const indexText = fs.readFileSync(path.join(dir, "index.json"), "utf8");
       fs.rmSync(path.join(dir, "code"), { recursive: true, force: true });
-      fs.symlinkSync(elsewhere, path.join(dir, "code"));
+      fs.symlinkSync(elsewhere, path.join(dir, "code"), dirLinkType);
       assert.throws(() => serverMain.sync(dir, { installed: ["a1"], extensions: [{ id: "a1", version: "1", code: v1 }] }), /不是目录/);
       assert(fs.existsSync(path.join(elsewhere, "victim")) && !fs.existsSync(path.join(elsewhere, "a1")), "不能写到、删到 code 链接指向的目录里");
       assert.equal(fs.readFileSync(path.join(dir, "index.json"), "utf8"), indexText, "检查不过时索引不动");
+      fs.unlinkSync(path.join(dir, "code"));
       fs.rmSync(elsewhere, { recursive: true, force: true });
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(base, { recursive: true, force: true });
     }
   });
 
