@@ -94,6 +94,8 @@ module.exports = (test) => {
     const w1 = sender(1);
     m.intercept(w1);
     w1.setWindowOpenHandler(() => ({ action: "allow" })); // T3 自己的规则：这里假设它什么都放行
+    const t3Popouts = []; // T3 0.1.16 的 did-create-window：主窗口开出的子窗都当会话弹窗登记
+    w1.on("did-create-window", (_win, details) => t3Popouts.push(details.frameName));
     assert.deepEqual(w1.handler({ url: "https://x.test/", frameName: "" }), { action: "allow" }, "不是 t3x-tray: 的名字照 T3 的规则");
     assert.deepEqual(w1.handler(BLANK("bar", "A".repeat(24))), { action: "deny" }, "t3x-tray: 的名字不交给 T3 的规则：没有口令一律不开");
 
@@ -124,6 +126,7 @@ module.exports = (test) => {
     const stray = popover();
     w1.emit("did-create-window", stray, BLANK("bar", openToken));
     assert(stray.destroyed, "口令对不上的 t3x-tray: 子窗关掉，不挂到图标上");
+    assert.deepEqual(t3Popouts, [""], "T3 自己的子窗照样交给 T3；t3x-tray: 的小窗不当会话弹窗（不登记、不改缩放和开窗规则）");
 
     trays[0].emit("click");
     assert(win.visible);

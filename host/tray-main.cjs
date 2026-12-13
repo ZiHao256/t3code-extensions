@@ -288,10 +288,11 @@ const t3xTrayMain = (() => {
         const t = m && details.url === "about:blank" && wc.getType() === "window" ? trays.get(`${wc.id}:${m[1]}`) : null;
         return t ? { t, token: m[2] } : null;
       };
+      const tray = (details) => String(details?.frameName ?? "").startsWith("t3x-tray:");
       const original = wc.setWindowOpenHandler.bind(wc);
       let theirs = null;
       const handler = (details) => {
-        if (!String(details?.frameName ?? "").startsWith("t3x-tray:")) return theirs ? theirs(details) : { action: "allow" }; // T3 没设过时和 Electron 默认一样放行
+        if (!tray(details)) return theirs ? theirs(details) : { action: "allow" }; // T3 没设过时和 Electron 默认一样放行
         const hit = parse(details);
         if (!hit?.t.size || !hit.t.openToken || hit.token !== hit.t.openToken) return { action: "deny" };
         hit.t.openToken = null;
@@ -303,11 +304,16 @@ const t3xTrayMain = (() => {
         original(handler);
       };
       original(handler);
-      wc.on("did-create-window", (win, details) => {
+      // T3 0.1.16 起把主窗口开出的子窗都当会话弹窗（did-create-window 里登记、跟随缩放、关掉主窗口的后台节流、换掉开窗规则）：t3x-tray: 的小窗不交给它。
+      // shortcut: 包过的监听器不能拿原函数 removeListener；T3 没这样用，用到时再记映射
+      const on = wc.on.bind(wc);
+      wc.on = wc.addListener = (event, fn) =>
+        on(event, event === "did-create-window" && typeof fn === "function" ? (win, details, ...rest) => { if (!tray(details)) fn(win, details, ...rest); } : fn);
+      on("did-create-window", (win, details) => {
         distrust(win.webContents);
         const hit = parse(details);
         if (!hit || hit.token !== hit.t.expect) {
-          if (String(details?.frameName ?? "").startsWith("t3x-tray:")) win.destroy(); // 上面不会放行它；万一有，也不留着
+          if (tray(details)) win.destroy(); // 上面不会放行它；万一有，也不留着
           return;
         }
         hit.t.expect = null;

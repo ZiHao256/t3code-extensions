@@ -1,4 +1,4 @@
-// 扩展宿主核心。构建时和 settings.js 一起包进同一个函数，追加到 T3 Code 的 ThreadRouteView 模块末尾（_chat 静态导入它）。
+// 扩展宿主核心。构建时和 settings.js 一起包进同一个函数，追加到 T3 Code 的 ChatView 模块末尾（_chat 静态导入它）。
 // 作用域里有 bind（T3 自己的 React、jsx 运行时、推理档位选项函数，以及 agent.js 用的会话命令和列表 hook）。
 
 const { React } = bind;
@@ -214,10 +214,10 @@ function compile(id, code) {
 }
 
 // 右键菜单：用 T3 自己画的那套（网页版的右键菜单，和 T3 下拉菜单同一套样式），不用 macOS 原生菜单。
-// 宿主追加在 ThreadRouteView 模块里，相对路径从 assets 目录解析；文件名带构建哈希，补丁本来就只认 0.1.15。
-// 0.1.15 把它并进了 diffRendering 且不再导出，导出名 t3xShowContextMenu 是补丁加的（lib/patch.cjs 的 contextMenuPatch）。
+// 宿主追加在 ChatView 模块里，相对路径从 assets 目录解析；文件名带构建哈希，补丁本来就只认 0.1.16。
+// 0.1.15 起它在 diffRendering 里且不导出，导出名 t3xShowContextMenu 是补丁加的（lib/patch.cjs 的 contextMenuPatch）。
 // items 格式同 desktopBridge.showContextMenu：{ id, label, detail, icon, checked, disabled, separatorBefore, children }，返回选中项 id 或 null。
-const CONTEXT_MENU_MODULE = "./diffRendering-DymrpUg7.js";
+const CONTEXT_MENU_MODULE = "./diffRendering-C4CKImKg.js";
 let contextMenuModule = null;
 function showContextMenu(items, position) {
   contextMenuModule ??= import(CONTEXT_MENU_MODULE);
@@ -238,14 +238,14 @@ const dom = {
 };
 
 // T3 自己的确认框（删除会话用的那个）：以“？”结尾的那行是标题，其余行是说明；返回 true/false。
-const CONFIRM_MODULE = "./diffRendering-DymrpUg7.js";
+const CONFIRM_MODULE = "./diffRendering-C4CKImKg.js";
 let confirmModule = null;
 function showConfirm(message, options) {
   confirmModule ??= import(CONFIRM_MODULE);
-  return confirmModule.then(async (m) => (await m.aw(message, options)) ?? false); // 确认框没挂载时 T3 也当作取消
+  return confirmModule.then(async (m) => (await m.Vw(message, options)) ?? false); // 确认框没挂载时 T3 也当作取消
 }
 /** T3 的 toast 管理器（这个模块的导出 Pn，外观页报错也用它），设置页以外也能用，比如启动时报告宿主更新的结果。 */
-const TOAST_MODULE = "./diffRendering-DymrpUg7.js";
+const TOAST_MODULE = "./diffRendering-C4CKImKg.js";
 let toastModule = null;
 function showToast(toast) {
   toastModule ??= import(TOAST_MODULE);
