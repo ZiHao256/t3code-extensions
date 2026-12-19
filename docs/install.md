@@ -2,7 +2,7 @@
 
 # 安装与更新
 
-需要：`/Applications/T3 Code (Beta).app` 是官方 0.1.16（其他版本看 [README 里的对照表](../README.md#快速开始)），Node.js 22 以上。Windows、Linux 见文末（[Windows](#windows)、[Linux](#linux)）。
+需要：`/Applications/T3 Code (Beta).app` 是官方 0.1.17（其他版本看 [README 里的对照表](../README.md#快速开始)），Node.js 22 以上。Windows、Linux 见文末（[Windows](#windows)、[Linux](#linux)）。
 
 ## 让 agent 安装
 
@@ -11,7 +11,7 @@
 ```text
 帮我在这台 Mac 上安装 T3 Code Extensions（https://github.com/ZiHao256/t3code-extensions）。
 1. 检查前提：/Applications/T3 Code (Beta).app 存在，读出它 Contents/Info.plist 里的 CFBundleShortVersionString；node -v 是 22 以上。
-2. 按这个仓库 README 里的对照表选版本：T3 Code 0.1.16 用 main 分支，0.1.15 用 v0.12.1 标签，0.1.14 用 v0.11.1 标签，0.1.13 用 v0.10.0 标签，0.1.12 用 v0.5.0 标签，0.1.11 用 v0.1.0 标签；其他版本停下来告诉我，不要安装。
+2. 按这个仓库 README 里的对照表选版本：T3 Code 0.1.17 用 main 分支，0.1.16 用 v0.13.0 标签，0.1.15 用 v0.12.1 标签，0.1.14 用 v0.11.1 标签，0.1.13 用 v0.10.0 标签，0.1.12 用 v0.5.0 标签，0.1.11 用 v0.1.0 标签；其他版本停下来告诉我，不要安装。
 3. 把仓库 clone 到 ~/t3code-extensions（已存在就更新到对应版本），在里面运行 npm test，失败就停下把输出给我。
 4. 问我要“和官方版共用数据”还是“独立数据（--isolated，可以和官方版同时开）”。共用数据时先提醒我退出 T3 Code，等我确认后再运行 node install.cjs install（独立数据加 --isolated）。
 5. 运行 node install.cjs status，把输出给我，然后打开 ~/Applications/T3 Code Extensions.app。
@@ -27,7 +27,7 @@ node install.cjs status
 node install.cjs uninstall           # 先退出应用
 ```
 
-装好的应用在 `~/Applications/T3 Code Extensions.app`。安装过程：校验官方签名 → 复制 → 打补丁（每个目标文件先核对 0.1.16 的原始哈希，补丁后用 `node --check` 检查语法）→ 更新 asar 完整性值 → 本机重新签名。自动更新会被关掉（否则会换掉打过补丁的文件）。
+装好的应用在 `~/Applications/T3 Code Extensions.app`。安装过程：校验官方签名 → 复制 → 打补丁（每个目标文件先核对 0.1.17 的原始哈希，补丁后用 `node --check` 检查语法）→ 更新 asar 完整性值 → 本机重新签名。自动更新会被关掉（否则会换掉打过补丁的文件）。
 
 **更新 T3 Code Extensions**：T3 自己的自动更新关掉了，换成本仓库的更新，用的还是 T3 的更新按钮（侧栏，以及 设置 → 关于 的“版本”一行）。启动约 10 秒后查一次最新 Release（读 github.com 的仓库页和 git 地址，不占 GitHub 接口的访问次数），有新版时按钮会亮起；设置 → 扩展 标题旁也显示状态，可以手动检查：
 - 点按钮在 app 里下载新版；「应用程序」里的官方版不是新版针对的 T3 版本时，还要那个版本的官方安装包（标题旁会写“需下载 T3 Code …”）。手上有旧版的官方包（上次下的，或者官方 T3 自己更新时留下的）时只下变了的部分，比如 0.1.15 → 0.1.16 约 124 MB（整包约 253 MB）；拼好或下好的都按官方公布的 sha512 核对。官方包留在 `~/Library/Caches/t3code-extensions`，以后针对同一个 T3 版本的更新直接用，下一个 T3 版本拿它做差量。装的时候校验官方签名后替换官方版。官方版正在运行、比它还新，或者 macOS 不让改（可能弹“已阻止修改 App”，可在 系统设置 → 隐私与安全性 → App 管理 里允许）时不替换，直接用下载的包安装；
@@ -42,7 +42,7 @@ node install.cjs uninstall           # 先退出应用
 
 ## Windows
 
-只支持 x64。需要官方 T3 Code (Beta) 0.1.16 装在官方安装程序的默认位置 `%LOCALAPPDATA%\Programs\t3code`（装在别处时把那个目录作为 `install` 的最后一个参数）。在 PowerShell 里：
+只支持 x64。需要官方 T3 Code (Beta) 0.1.17 装在官方安装程序的默认位置 `%LOCALAPPDATA%\Programs\t3code`（装在别处时把那个目录作为 `install` 的最后一个参数）。在 PowerShell 里：
 
 ```powershell
 node install.cjs install             # 和官方版共用 %USERPROFILE%\.t3，两者不能同时开
@@ -68,7 +68,7 @@ $env:ELECTRON_RUN_AS_NODE = 1
 
 ## Linux
 
-支持 x64 和 arm64，X11、Wayland 都行。需要官方 T3 Code (Beta) 0.1.16：官方 deb 装在 `/opt/T3 Code (Beta)` 时直接用；没装时把官方的 `.deb`、`.AppImage` 或解开的目录作为 `install` 的最后一个参数（架构要和本机一致；AppImage 用它自带的 `--appimage-extract` 解开，不用 FUSE）。用桌面用户运行，不要在命令前加 sudo：
+支持 x64 和 arm64，X11、Wayland 都行。需要官方 T3 Code (Beta) 0.1.17：官方 deb 装在 `/opt/T3 Code (Beta)` 时直接用；没装时把官方的 `.deb`、`.AppImage` 或解开的目录作为 `install` 的最后一个参数（架构要和本机一致；AppImage 用它自带的 `--appimage-extract` 解开，不用 FUSE）。用桌面用户运行，不要在命令前加 sudo：
 
 ```sh
 node install.cjs install                                                   # 用 /opt 里的官方版；和官方版共用 ~/.t3，两者不能同时开
@@ -77,7 +77,7 @@ node install.cjs status
 node install.cjs uninstall           # 先退出应用
 ```
 
-装好的应用在 `~/.local/share/t3code-extensions`，应用菜单里有「T3 Code Extensions」（目录按 XDG 环境变量）。安装过程：复制官方版 → 核对是官方 0.1.16、本机架构 → 给 `app.asar` 打补丁（同样先核对原始哈希、检查语法）。官方的 Linux 包没有能在本机核对的签名：`.deb`、`.AppImage` 按这个仓库记下的官方 sha256 核对，对不上就不解开、不运行；给的是解开的目录时只能靠版本号、架构和补丁的原始哈希。
+装好的应用在 `~/.local/share/t3code-extensions`，应用菜单里有「T3 Code Extensions」（目录按 XDG 环境变量）。安装过程：复制官方版 → 核对是官方 0.1.17、本机架构 → 给 `app.asar` 打补丁（同样先核对原始哈希、检查语法）。官方的 Linux 包没有能在本机核对的签名：`.deb`、`.AppImage` 按这个仓库记下的官方 sha256 核对，对不上就不解开、不运行；给的是解开的目录时只能靠版本号、架构和补丁的原始哈希。
 
 沙箱：Ubuntu 23.10 起，系统默认不让普通程序建用户命名空间，Chromium 的沙箱要用它。官方 deb 给 `/opt` 里的程序装了一份放行的 AppArmor 配置，复制出来的这份不在那个路径上，所以 `install` 会用 sudo（要输密码）加一份同样的 `/etc/apparmor.d/t3code-extensions-<用户 ID>`，只放行这份安装的程序。安装目录的路径上有别人也能改的目录时不加（别人能把自己的程序换到这个路径上）。没加上（没给密码、没有 sudo 权限），或者配置不在内核里了（比如被手动卸下）时，应用只能关掉沙箱启动，`status` 会提示；再运行一次 `install` 可以重试。`uninstall` 先用 sudo 删掉这份配置再删应用，删不掉时不卸载，可以再运行一次。
 

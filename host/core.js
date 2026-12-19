@@ -214,10 +214,10 @@ function compile(id, code) {
 }
 
 // 右键菜单：用 T3 自己画的那套（网页版的右键菜单，和 T3 下拉菜单同一套样式），不用 macOS 原生菜单。
-// 宿主追加在 ChatView 模块里，相对路径从 assets 目录解析；文件名带构建哈希，补丁本来就只认 0.1.16。
-// 0.1.15 起它在 diffRendering 里且不导出，导出名 t3xShowContextMenu 是补丁加的（lib/patch.cjs 的 contextMenuPatch）。
+// 宿主追加在 ChatView 模块里，相对路径从 assets 目录解析；文件名带构建哈希，补丁本来就只认 0.1.17。
+// 0.1.17 起它在 ownerWindow 里（0.1.15、0.1.16 在 diffRendering）且不导出，导出名 t3xShowContextMenu 是补丁加的（lib/patch.cjs 的 contextMenuPatch）。
 // items 格式同 desktopBridge.showContextMenu：{ id, label, detail, icon, checked, disabled, separatorBefore, children }，返回选中项 id 或 null。
-const CONTEXT_MENU_MODULE = "./diffRendering-C4CKImKg.js";
+const CONTEXT_MENU_MODULE = "./ownerWindow-C16ireSR.js";
 let contextMenuModule = null;
 function showContextMenu(items, position) {
   contextMenuModule ??= import(CONTEXT_MENU_MODULE);
@@ -238,18 +238,18 @@ const dom = {
 };
 
 // T3 自己的确认框（删除会话用的那个）：以“？”结尾的那行是标题，其余行是说明；返回 true/false。
-const CONFIRM_MODULE = "./diffRendering-C4CKImKg.js";
+const CONFIRM_MODULE = "./ownerWindow-C16ireSR.js";
 let confirmModule = null;
 function showConfirm(message, options) {
   confirmModule ??= import(CONFIRM_MODULE);
-  return confirmModule.then(async (m) => (await m.Vw(message, options)) ?? false); // 确认框没挂载时 T3 也当作取消
+  return confirmModule.then(async (m) => (await m.ID(message, options)) ?? false); // 确认框没挂载时 T3 也当作取消
 }
-/** T3 的 toast 管理器（这个模块的导出 Pn，外观页报错也用它），设置页以外也能用，比如启动时报告宿主更新的结果。 */
-const TOAST_MODULE = "./diffRendering-C4CKImKg.js";
+/** T3 的 toast 管理器（这个模块的导出 Gn，外观页报错也用它），设置页以外也能用，比如启动时报告宿主更新的结果。 */
+const TOAST_MODULE = "./ownerWindow-C16ireSR.js";
 let toastModule = null;
 function showToast(toast) {
   toastModule ??= import(TOAST_MODULE);
-  return toastModule.then((m) => m.Pn.add(toast));
+  return toastModule.then((m) => m.Gn.add(toast));
 }
 
 // 扩展要求打开自己的设置（比如桌宠右键菜单）：跳到 设置 → 扩展，设置页挂载时或已挂载时取走这个 id。

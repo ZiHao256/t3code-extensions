@@ -129,21 +129,29 @@ await run(function* () {
   assert.equal(last()?.usageLimits?.needsUsageAccess, true, "面板提示要授权");
 });
 
-// driver 里包的那层：有扩展接手、已登录时交给扩展读；否则照 T3 自己读。读的时候来源换了（readUsage 返回 null）就按现在的来源再读
+// driver 里包的那层：有扩展接手、已登录时交给扩展读；否则照 T3 自己读。读的时候来源换了（readUsage 返回 null）就按现在的来源再读。
+// 登录文件照 T3 0.1.17 的规则选（unified 登录交给 T3），读之前删掉 0.1.16 留下的登录副本，读完登录文件变了就重读一次
 {
   const T3_RESULT = { checkedAt: at(0), windows: [], unavailable: { reason: "unsupported", message: "T3 自己读的" } };
-  const probeWith = ({ server, authMethod = "oauth-personal", token = true, installed = true }) => {
-    const calls = { t3: 0, exists: [] };
+  const ACP = "/profiles/agy-1/antigravity-acp";
+  const TOKEN = `${ACP}/antigravity-oauth-token`;
+  const LEGACY = "/profiles/agy-1/usage-home/.gemini/antigravity-cli/antigravity-oauth-token";
+  const probeWith = ({ server, authMethod = "oauth-personal", files = { [TOKEN]: "token-a" }, env = { PATH: "/bin" }, installed = true }) => {
+    const calls = { t3: 0, removed: [] };
     const byName = {
       gen, promise, option, orElseSucceed,
       usage: { probe: sync(() => (calls.t3++, T3_RESULT)) },
       auth: { authMethod },
-      fileSystem: { exists: (file) => sync(() => (calls.exists.push(file), token)) },
+      fileSystem: {
+        exists: (file) => sync(() => file in files),
+        readFileString: (file) => (file in files ? sync(() => files[file]) : fail({ _tag: "NotFound" })),
+        remove: (file, opts) => sync(() => (assert.deepEqual(opts, { force: true }), calls.removed.push(file), delete files[file])),
+      },
       path,
       profileDirectory: "/profiles/agy-1",
       installation: { resolve: () => (installed ? succeed({ executablePath: "/bin/agy" }) : fail({ _tag: "NotInstalled" })) },
       settings: { binaryPath: "" },
-      processEnvironment: { PATH: "/bin" },
+      processEnvironment: env,
       instanceId: "agy-1",
     };
     // 按两张表换成压缩名字；AGY_DRIVER_PROBE 是 let 声明链里的一项（末尾带逗号），单独跑时补成一条 let 语句
@@ -155,17 +163,22 @@ await run(function* () {
     const probe = new Function(...Object.keys(scopeVars), `let ${AGY_DRIVER_PROBE.replace(/,$/, "")};\nreturn t3xUsageProbe;`)(...Object.values(scopeVars));
     return { probe, calls };
   };
+  // results 里的函数在读的时候调用（模拟读到一半登录文件被换掉）
   const extension = (results) => {
     const reads = [];
-    return { reads, hasSource: async () => true, readUsage: async (driver, ctx) => (reads.push({ driver, ctx }), results.shift()) };
+    return { reads, hasSource: async () => true, readUsage: async (driver, ctx) => (reads.push({ driver, ctx }), typeof results[0] === "function" ? results.shift()() : results.shift()) };
   };
   const EXT = { checkedAt: at(1), windows: [{ id: "gemini-weekly", kind: "weekly", label: "Gemini", usedPercent: 5 }] };
+  const EXT2 = { checkedAt: at(2), windows: [{ id: "gemini-weekly", kind: "weekly", label: "Gemini", usedPercent: 60 }] };
+  const UNIFIED = { [TOKEN]: "token-a", [`${ACP}/antigravity-oauth-token-unified-session`]: "" };
 
   for (const [name, opts] of [
     ["没有宿主", { server: undefined }],
     ["没有扩展接手", { server: { hasSource: async () => false } }],
     ["不是 Google 登录", { server: extension([EXT]), authMethod: "api-key" }],
-    ["还没登录", { server: extension([EXT]), token: false }],
+    ["还没登录", { server: extension([EXT]), files: {} }],
+    ["unified 登录（T3 默认开着，用 -unified 那份）", { server: extension([EXT]), files: { ...UNIFIED } }],
+    ["unified 登录（AGY_UNIFIED_LOGIN=On）", { server: extension([EXT]), files: { ...UNIFIED }, env: { AGY_UNIFIED_LOGIN: " On " } }],
   ]) {
     const { probe, calls } = probeWith(opts);
     assert.deepEqual(await runPromise(probe), T3_RESULT, `${name}：照 T3 自己读`);
@@ -174,11 +187,16 @@ await run(function* () {
   }
 
   const server = extension([EXT]);
-  const { probe, calls } = probeWith({ server });
+  const files = { [TOKEN]: "token-a", [LEGACY]: "old copy" };
+  const { probe, calls } = probeWith({ server, files });
   assert.deepEqual(await runPromise(probe), EXT, "有扩展接手、已登录：交给扩展读");
   assert.equal(calls.t3, 0, "不跑 T3 自己的读取");
-  assert.deepEqual(calls.exists, ["/profiles/agy-1/antigravity-acp/antigravity-oauth-token"], "按 T3 认登录的 token 文件判断");
+  assert.deepEqual(calls.removed, [LEGACY], "照 T3 删掉 0.1.16 留在 usage-home 里的登录副本");
+  assert(!(LEGACY in files) && files[TOKEN] === "token-a", "只删副本，不碰登录文件");
   assert.deepEqual(server.reads, [{ driver: "antigravity", ctx: { instanceId: "agy-1", profileDirectory: "/profiles/agy-1", authMethod: "oauth-personal", executablePath: "/bin/agy", environment: { PATH: "/bin" } } }]);
+
+  const off = extension([EXT]);
+  assert.deepEqual(await runPromise(probeWith({ server: off, files: { ...UNIFIED }, env: { AGY_UNIFIED_LOGIN: "0" } }).probe), EXT, "关掉 unified 登录时照常交给扩展");
 
   const missing = extension([EXT]);
   await runPromise(probeWith({ server: missing, installed: false }).probe);
@@ -187,6 +205,20 @@ await run(function* () {
   const changed = extension([null, EXT]);
   assert.deepEqual(await runPromise(probeWith({ server: changed }).probe), EXT, "来源换了按现在的来源再读");
   assert.equal(changed.reads.length, 2);
+
+  // 读到一半登录文件换了（换账号，两份登录都拿不到邮箱时 provider 分不出来）：丢掉这次结果重读一次
+  const swapFiles = { [TOKEN]: "token-a" };
+  const swapped = extension([() => ((swapFiles[TOKEN] = "token-b"), EXT), EXT2]);
+  assert.deepEqual(await runPromise(probeWith({ server: swapped, files: swapFiles }).probe), EXT2, "登录文件变了用重读的结果");
+  assert.equal(swapped.reads.length, 2);
+  const keepsChanging = { [TOKEN]: "token-a" };
+  const twice = extension([() => ((keepsChanging[TOKEN] = "token-b"), EXT), () => ((keepsChanging[TOKEN] = "token-c"), EXT2), EXT]);
+  assert.deepEqual(await runPromise(probeWith({ server: twice, files: keepsChanging }).probe), EXT2, "只重读一次：第二次又变了用第二次的结果");
+  assert.equal(twice.reads.length, 2);
+  const signedOut = { [TOKEN]: "token-a" };
+  const gone = extension([() => (delete signedOut[TOKEN], EXT), EXT2]);
+  await runPromise(probeWith({ server: gone, files: signedOut }).probe);
+  assert.equal(gone.reads.length, 1, "读完登录文件没了（退出登录）：重读时算没登录，交给 T3");
 }
 
 console.log("ok");
