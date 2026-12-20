@@ -168,6 +168,7 @@ module.exports = (test) => {
         home,
         arch: "arm64",
         official: "0.1.11",
+        baseDir: path.join(dir, "t3home"),
         execPath: "/fake/electron",
         readyTimeout: 2000,
         spawn: (cmd, args, opts) => {
@@ -234,10 +235,21 @@ module.exports = (test) => {
         assert.equal(u.state().message, null);
         assert.equal(quits, 0, `更新器起不来时 app 不退出（${mode}）`);
       }
+      const marker = path.join(dir, "t3home", "runtime", "desktop-update-in-progress");
+      assert.equal(fs.existsSync(marker), false, "更新器没起来时不留更新重启的标记");
+      // 别的机器要的 T3 版本比下好的新时重查（refresh）：GitHub 上还是这一版就照旧，下好的留着
+      r = await u.check({ refresh: true });
+      assert.deepEqual([r.checked, r.state.status, r.state.downloadedVersion], [true, "downloaded", "0.5.0"]);
       mode = "ready";
+      const t0 = Date.now();
       r = await u.install("0.5.0");
       assert.deepEqual([r.accepted, r.completed, r.state.message], [true, false, null]);
       assert.equal(quits, 1);
+      // 和 T3 自己装更新时一样留下两个标记（T3 0.1.17 的格式），重开的 T3 起来后自己清掉
+      const { startedAt, expiresAt } = JSON.parse(fs.readFileSync(marker, "utf8"));
+      assert(startedAt >= t0 && expiresAt === startedAt + 60_000);
+      assert.equal(fs.readFileSync(path.join(dir, "t3home", "runtime", "desktop-update-restart"), "utf8"), "");
+      assert.equal(fs.existsSync(`${marker}.tmp`), false);
       const { cmd, args, opts } = spawned.at(-1);
       assert.equal(cmd, "/fake/electron");
       assert.deepEqual(args.slice(1), ["update", path.dirname(path.dirname(args[0]))]);
@@ -245,10 +257,32 @@ module.exports = (test) => {
       assert.equal(opts.env.ELECTRON_NO_ASAR, "1", "更新器要把 app.asar 当普通文件读写");
       assert.equal(opts.detached, true);
       assert(fs.existsSync(path.join(updateMain.cacheDir(home), "update.log")));
+      const oldWork = path.dirname(path.dirname(args[0]));
+      assert.equal(u.installing(), true, "更新器接手以后（app 正在退出）一直算在装：不再查、下，下载目录归它了");
+      assert.equal(fs.existsSync(oldWork), true);
 
       // 通道照记（T3 自己已经存好，设置页接着切远程机器），宿主查新版不看它
       assert.equal(u.setChannel({ channel: "nightly" }).channel, "nightly");
       assert.equal(u.setChannel({ channel: "bogus" }).channel, "nightly");
+
+      // refresh 时 GitHub 上有更新的了：丢掉下好的那一版（连下载目录），报新的可以下；回退成旧的不换
+      const works = () => fs.readdirSync(updateMain.cacheDir(home)).filter((n) => n.startsWith("work-"));
+      const before = works();
+      assert.equal((await u2.download()).state.status, "downloaded");
+      const [work2] = works().filter((n) => !before.includes(n));
+      const raw = (sha) => `https://raw.githubusercontent.com/ZiHao256/t3code-extensions/${sha}/package.json`;
+      const [SHA2, SHA3] = ["b".repeat(40), "c".repeat(40)];
+      routes[raw(SHA3)] = JSON.stringify({ version: "0.4.1", t3Version: "0.1.12" });
+      latest.value = { ref: "v0.4.1", sha: SHA3 };
+      r = await u2.check({ refresh: true });
+      assert.deepEqual([r.state.status, r.state.downloadedVersion], ["downloaded", "0.5.0"], "GitHub 上回退成旧版：下好的留着");
+      routes[raw(SHA2)] = JSON.stringify({ version: "0.6.0", t3Version: "0.1.13" });
+      latest.value = { ref: "v0.6.0", sha: SHA2 };
+      assert.equal((await u2.check()).state.downloadedVersion, "0.5.0", "不带 refresh 时下好了就不再查");
+      r = await u2.check({ refresh: true });
+      assert.deepEqual([r.state.status, r.state.availableVersion, r.state.downloadedVersion], ["available", "0.6.0", null]);
+      assert.equal(u2.release().t3Version, "0.1.13");
+      assert.equal(works().includes(work2), false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

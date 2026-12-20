@@ -2,6 +2,7 @@
 // 追加到 T3 Electron 主进程（main.cjs）末尾，接在 server-main.cjs、update-diff.cjs 后面：宿主自己的更新，走 T3 自己的更新入口。
 // Extensions 关掉了 T3 的自动更新（T3CODE_DISABLE_AUTO_UPDATE），这里接管 T3 的更新通道（desktop:update-*），把宿主的新版报成
 // T3 的“本机 app 更新”：侧栏的更新按钮、设置里“版本”那一行照常用（查新版、下载和进度、确认后重启安装），界面全是 T3 自己的。
+// 别的机器在 T3 的“更新 N 台机器”里更新这台时，T3 主进程的远程更新流程也接到这个更新器上（见 remoteUpdates）。
 // 下载都在主进程里做（Electron 的 net 走系统代理）：本项目这个 tag 的源码包；官方版不是新版针对的 T3 版本时，再要官方安装包
 // （缓存里有就不下；手上有旧版的包时差量下载，见 update-diff.cjs；按官方更新清单的 sha512 核对过的留一份）。确认安装后用 Electron 当 Node
 // 跑新版的 install.cjs update（脱离本进程），然后退出 app；更新器等 app 完全退出后重装、重新打开，结果写到 update-result.json，
@@ -330,7 +331,26 @@ const t3xUpdateMain = (() => {
     await sleep(300); // 写完 ready 马上出错退出的，exit 事件这时也到了
     alive();
     child.unref();
+    if (deps.baseDir) writeRestartMarkers(deps.baseDir);
     deps.quit();
+  }
+
+  /**
+   * 和 T3 自己装更新时一样（0.1.17 的 DesktopUpdates：writeUpdateRestartMarker / writeUpdateInProgressMarker），退出前在 <T3 数据目录>/runtime 留两个标记：
+   * desktop-update-restart：后台关闭时当作更新重启（不释放托管的隧道）；desktop-update-in-progress：别的机器经 SSH 连过来时先等桌面版回来
+   * （T3 最多等 60 秒），不自己起一个服务器占住数据目录、让重开的桌面版起不来。重开的 T3 起来后自己清掉。写不了不影响更新。
+   */
+  function writeRestartMarkers(baseDir, now = Date.now()) {
+    try {
+      const dir = path.join(baseDir, "runtime");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "desktop-update-restart"), "");
+      const marker = path.join(dir, "desktop-update-in-progress");
+      fs.writeFileSync(`${marker}.tmp`, JSON.stringify({ startedAt: now, expiresAt: now + 60_000 }));
+      fs.renameSync(`${marker}.tmp`, marker);
+    } catch (error) {
+      console.error("t3x: 没能留下更新重启的标记", error);
+    }
   }
 
   /**
@@ -375,20 +395,24 @@ const t3xUpdateMain = (() => {
       emit(state);
       return state;
     };
-    const busy = () => state.status === "checking" || state.status === "downloading" || state.status === "downloaded";
-
-    // 返回 T3 的 DesktopUpdateCheckResult；查不到时状态不变，原因放在返回的 message 里（T3 用 toast 显示）
-    async function check() {
-      if (busy()) return { checked: true, state }; // 正在查、在下或已下好：不再查，也不算失败
+    // 返回 T3 的 DesktopUpdateCheckResult；查不到时状态不变，原因放在返回的 message 里（T3 用 toast 显示）。
+    // 正在查、在下、在装：不再查，也不算失败。已下好的不再查，除非 refresh（别的机器要的 T3 版本比下好的新，见 remoteUpdates）：
+    // 查到比下好的更新的才丢掉下好的，还是这一版、GitHub 上回退成旧的都照旧
+    async function check({ refresh = false } = {}) {
+      if (state.status === "checking" || state.status === "downloading" || installing || (state.status === "downloaded" && !refresh)) return { checked: true, state };
       const before = state;
       set({ status: "checking", message: null, errorContext: null });
       try {
         const d = deps();
-        release = await latestRelease(d, version);
+        const found = await latestRelease(d, version);
         const checkedAt = new Date().toISOString();
-        if (!release) return { checked: true, state: set({ status: "up-to-date", availableVersion: null, checkedAt, canRetry: false, t3x: { official: null } }) };
+        if (prepared && (!found || !newer(found.version, release.version))) return { checked: true, state: set({ ...before, checkedAt }) };
+        if (prepared) fs.rmSync(prepared.work, { recursive: true, force: true });
+        prepared = null;
+        release = found;
+        if (!release) return { checked: true, state: set({ status: "up-to-date", availableVersion: null, downloadedVersion: null, checkedAt, canRetry: false, t3x: { official: null } }) };
         const official = needsOfficial(release.t3Version, d) ? release.t3Version : null;
-        return { checked: true, state: set({ status: "available", availableVersion: release.version, checkedAt, canRetry: true, t3x: { official } }) };
+        return { checked: true, state: set({ status: "available", availableVersion: release.version, downloadedVersion: null, downloadPercent: null, checkedAt, canRetry: true, t3x: { official } }) };
       } catch (error) {
         set(before);
         return { checked: false, state: { ...state, message: errorText(error) } };
@@ -409,6 +433,8 @@ const t3xUpdateMain = (() => {
         if (percent !== state.downloadPercent) set({ downloadPercent: percent });
       };
       try {
+        // 先停一下：马上失败时（比如 Windows 上找不到官方版）“在下”一闪而过，T3 的远程流程处理排着的变化时还看到 available，会多起下载、把一次失败数成两次
+        await sleep(100);
         prepared = await prepare(r, { ...d, progress });
         return { accepted: true, completed: true, state: set({ status: "downloaded", downloadedVersion: r.version, downloadPercent: 100 }) };
       } catch (error) {
@@ -435,19 +461,148 @@ const t3xUpdateMain = (() => {
           }
         }
         await launch(prepared, d);
+        // 更新器接手了（下载目录归它）：app 退出前一直算“在装”，不再查、下，免得重查时删掉这个目录。
+        // shortcut: 退出被拦下没退成、更新器自己退了时锁不放（要重开 app 才能再更新）；T3 拦下退出后总会再退，真遇到了再按更新器退出恢复
         return { accepted: true, completed: false, state: set({ message: null, errorContext: null }) };
       } catch (error) {
+        installing = false;
         set({ errorContext: "install", message: null });
         return { accepted: true, completed: false, state: { ...state, message: errorText(error) } };
-      } finally {
-        installing = false;
       }
     }
 
     // 宿主只有正式版，查新版不看通道；通道照记下来给设置页显示（T3 自己的处理已经存好，设置页接着切远程机器）
     const setChannel = (payload) => (payload?.channel === "latest" || payload?.channel === "nightly" ? set({ channel: payload.channel }) : state);
 
-    return { state: () => state, check, download: startDownload, install, setChannel };
+    // release、installing 给别的机器发起的更新用（remoteUpdates）：查到的新版针对哪个 T3 版本、是不是正在装
+    return { state: () => state, release: () => release, installing: () => installing, check, download: startDownload, install, setChannel };
+  }
+
+  /**
+   * 别的机器在 T3 的“更新 N 台机器”里更新这台时，T3 主进程的远程更新流程（0.1.17 的 DesktopRemoteUpdates：查新版、下载、报“准备好了”，
+   * 发起的机器确认后再装）用的 updates（T3 的 DesktopUpdates 服务，关着自动更新时什么都不做）换成这里返回的：
+   * 用本机更新按钮的同一个更新器（不会两边各下一份），版本号按 T3 的报：currentVersion 是本机的 T3 版本，
+   * 查到的新宿主针对更新的 T3 时 availableVersion / downloadedVersion 是那个 T3 版本。发起的机器按 T3 版本比，装完等这台以那个版本重新连上。
+   * 只换宿主、T3 版本不变的新版，和低于这次要的 T3 版本的，对远程报“已是最新”（前者在本机的更新按钮里装）。没换的成员照用 T3 的。
+   * E：main.cjs 里 Effect 的几个函数（lib/patch-server.cjs 的 MAIN_EFFECT）。listeners：更新器每次变化都调一遍的回调。
+   */
+  function remoteUpdates(t3, updater, { t3Version, runtime, listeners }, E) {
+    let checkError = null; // 查新版失败的原因：T3 的远程流程只认状态里的 error，查失败（checked: false）时它每 250 毫秒重查一次，直到 20 分钟超时
+    // 这里发起的查还没返回：更新器查失败时先把状态恢复成查之前的（idle）再返回，T3 看到 idle 会再查一次
+    let checking = 0;
+    // 这次要的 T3 版本（每个请求开头由 t3xTarget 交过来，普通的批量更新不带 channel，不能靠 setChannel）：低于它的新版不报，免得下完才说“没有这一版”
+    let floor = null;
+    let seq = 0; // 推过几次变化（更新器的和这里补推的）
+    let lastPushed = null; // 最近一次推的状态
+    let ticking = false;
+    listeners.add(() => {
+      seq += 1;
+      if (!ticking && checking === 0) checkError = null; // 本机又查、下或装了：远程上次查失败的原因作废
+      lastPushed = JSON.stringify(view());
+    });
+    const target = () => {
+      const v = updater.release()?.t3Version;
+      return typeof v === "string" && newer(v, t3Version) && (floor === null || !newer(floor, v)) ? v : null;
+    };
+    const view = () => {
+      const s = updater.state();
+      const v = target();
+      const pending = s.status === "available" || s.status === "downloading" || s.status === "downloaded";
+      // 低于要的版本的新版：还在下就照报“在下”（版本号空着），T3 等它下完；下完报“已是最新”，T3 再查时重查（check 的 refresh）
+      const status = checkError !== null ? "error" : checking > 0 && (s.status === "idle" || s.status === "up-to-date") ? "checking" : pending && v === null ? (s.status === "downloading" ? "downloading" : "up-to-date") : s.status;
+      return {
+        ...{ enabled: true, status, channel: "latest", currentVersion: t3Version, ...runtime },
+        ...{ availableVersion: pending ? v : null, downloadedVersion: s.status === "downloaded" ? v : null, releaseNotes: [], omittedReleaseCount: 0 },
+        ...{ downloadPercent: pending && v !== null ? s.downloadPercent : null, checkedAt: s.checkedAt },
+        ...{ message: checkError ?? s.message, errorContext: checkError !== null ? "check" : s.errorContext, canRetry: checkError !== null || s.canRetry },
+      };
+    };
+    const tick = () => {
+      ticking = true;
+      try {
+        [...listeners].forEach((f) => f(true));
+      } finally {
+        ticking = false;
+      }
+    };
+    return {
+      ...t3,
+      getState: E.sync(view),
+      isActionActive: E.sync(() => updater.state().status === "checking" || updater.state().status === "downloading" || updater.installing()),
+      isInstallActive: E.sync(() => updater.installing()),
+      disabledReason: E.sync(() => E.fromNullishOr(null)),
+      // T3 取 latest 和订阅是原子的：流跑起来时，订阅以后推过变化就先推一次（T3 每收到一次都重读 getState）
+      subscribe: E.sync(() => {
+        const at = seq;
+        const latest = view();
+        const changes = E.callback((queue) =>
+          E.promise(
+            (signal) =>
+              new Promise((resolve) => {
+                // 和上次给 T3 的一样就不推（本机换通道这类不影响远程状态的变化）：T3 每收到一次都再走一步，同样的 available 会多起下载、多数下载次数。
+                // 这里补推的（tick 带 force）照推：T3 查完在等它
+                let last = JSON.stringify(latest);
+                const push = (force = false) => {
+                  const v = view();
+                  const text = JSON.stringify(v);
+                  if (!force && text === last) return;
+                  last = text;
+                  E.offerUnsafe(queue, v);
+                };
+                if (seq !== at) push();
+                listeners.add(push);
+                signal.addEventListener("abort", () => (listeners.delete(push), resolve()), { once: true });
+              }),
+          ),
+        );
+        return { latest, changes };
+      }),
+      // 打过补丁的 handleRequest 每个请求开头调（不是 Effect）；不带版本的请求不设下限
+      t3xTarget: (version) => {
+        floor = VERSION_RE.test(version ?? "") ? version : null;
+      },
+      setChannel: (channel) =>
+        E.tryPromise({
+          try: async () => {
+            if (channel !== "latest") throw new Error("T3 Code Extensions 只有正式版，没法远程换到 nightly");
+            return view();
+          },
+          catch: (error) => error,
+        }),
+      check: () =>
+        E.promise(async () => {
+          checkError = null;
+          const before = seq;
+          // 下好的那一版不是这次要的（只换宿主，或低于要的 T3 版本）：让更新器重查，GitHub 上有更新的才换掉
+          const refresh = updater.state().status === "downloaded" && target() === null;
+          checking += 1;
+          let r;
+          try {
+            r = await updater.check({ refresh });
+          } finally {
+            checking -= 1;
+          }
+          if (!r.checked) checkError = r.state.message || "查新版失败";
+          // T3 收到变化才往下走：更新器没推过（比如已经下好了），或推完以后这里报的又变了（查失败、“正在查”结束）时补推一次；
+          // 更新器刚推过同样的状态时不重复推（T3 会为两次 available 各起一次下载，打乱它数的下载次数）
+          if (seq === before || JSON.stringify(view()) !== lastPushed) tick();
+          return { checked: true, state: view() };
+        }),
+      download: E.promise(async () => {
+        const r = await updater.download();
+        return { accepted: r.accepted, completed: r.completed, state: view() };
+      }),
+      // shortcut: Windows 要先静默装上官方版（实测约 40 秒）才起更新器、退出 app，T3 的后台确认安装后只等 2 分钟：
+      // 慢的机器上发起的机器会先报“没按时报告安装结果”，这台照样装完重开。真遇到了再把官方版提前到下载阶段装
+      installPrepared: (version) =>
+        E.promise(async () => {
+          if (version !== view().downloadedVersion) return { accepted: false, completed: false, state: view() };
+          const r = await updater.install(updater.state().downloadedVersion);
+          // 更新器起不来时 app 不退出，原因交给发起的机器显示
+          if (r.accepted && r.state.message) return { accepted: true, completed: false, failed: true, state: { ...view(), errorContext: "install", message: r.state.message } };
+          return { accepted: r.accepted, completed: r.completed, state: view() };
+        }),
+    };
   }
 
   /** 上次更新的结果（更新器写的），读一次就删；没有返回 null。 */
@@ -477,7 +632,22 @@ const t3xUpdateMain = (() => {
     return path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "Programs", "t3code");
   }
 
-  function install(electron, guard, version) {
+  // 远程更新的入口（install 里设好）：main.cjs 打过补丁的两处调用，见 lib/patch-server.cjs 的 REMOTE_UPDATES
+  const EFFECT_KEYS = ["sync", "promise", "tryPromise", "fromNullishOr", "callback", "offerUnsafe"];
+  // T3 0.1.17 关着自动更新的原因（getAutoUpdateDisabledReason）里只有这一条是宿主造成的；管理员关掉更新、没有更新源等照 T3 的
+  const ENV_DISABLED = "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
+  let remote = null;
+  let remoteAllowed = false;
+  /**
+   * T3 启动时问“这台能不能远程更新桌面版”（canInstallUpdates，后台据此报给别的机器）。reason 是 T3 关着自动更新的原因（没关是 null），
+   * feedUrl 是管理员指定的更新源（策略里的 feedUrl，没有是 undefined）：更新器装好了、Effect 的函数都在、
+   * 只是被宿主关掉（或没关）、管理员也没指定更新源时才能。T3 的远程更新流程在这之后才开始，见 remoteFor。
+   */
+  const remoteReady = (reason = null, feedUrl = undefined) => (remoteAllowed = remote !== null && feedUrl === undefined && (reason === null || reason === ENV_DISABLED));
+  /** T3 远程更新流程里的 updates：能远程更新时换成接到宿主更新器上的那份，否则照用 T3 的（关着自动更新，会报原因）。 */
+  const remoteFor = (t3) => (remoteAllowed ? remote(t3) : t3);
+
+  function install(electron, guard, version, effect) {
     const home = os.homedir();
     // 宿主按本进程的架构下官方包，不会顺带换成 Apple Silicon 版：不报 Rosetta，免得 T3 提示“更新后换成原生版”
     const arch = process.arch === "arm64" || process.arch === "x64" ? process.arch : "other";
@@ -488,6 +658,7 @@ const t3xUpdateMain = (() => {
       resolveLatest: () => t3xGithubMain.resolve(electron.net, REPO.owner, REPO.repo, null),
       repoPage: (owner, repo) => t3xGithubMain.page(electron.net, owner, repo),
       home,
+      baseDir: process.env.T3CODE_HOME?.trim() || path.join(home, ".t3"), // T3 的数据目录（resolveDesktopBaseDir），更新重启的标记放这里
       arch: process.arch,
       platform: process.platform,
       official: win ? officialVersionAsar(officialDirWin()) : process.platform === "linux" ? officialVersionAsar(OFFICIAL_LINUX, "t3code") : officialVersion(),
@@ -497,7 +668,13 @@ const t3xUpdateMain = (() => {
       quit: () => electron.app.quit(),
     });
     const send = (wc, s) => wc.send(CH.state, s);
-    const updater = createUpdater({ version, runtime, deps, emit: (s) => electron.BrowserWindow.getAllWindows().forEach((w) => w.isDestroyed() || send(w.webContents, s)) });
+    const listeners = new Set();
+    const emit = (s) => {
+      electron.BrowserWindow.getAllWindows().forEach((w) => w.isDestroyed() || send(w.webContents, s));
+      [...listeners].forEach((f) => f());
+    };
+    const updater = createUpdater({ version, runtime, deps, emit });
+    if (EFFECT_KEYS.every((k) => typeof effect?.[k] === "function")) remote = (t3) => remoteUpdates(t3, updater, { t3Version: electron.app.getVersion(), runtime, listeners }, effect);
     const ours = {
       [CH.get]: () => updater.state(),
       [CH.check]: () => updater.check(),
@@ -527,8 +704,8 @@ const t3xUpdateMain = (() => {
     electron.ipcMain.handle("t3x:update:result", guard(() => takeResult(home)));
   }
 
-  return { cacheDir, officialFile, officialVersionAsar, prepare, createUpdater, takeResult, install };
+  return { cacheDir, officialFile, officialVersionAsar, prepare, createUpdater, remoteUpdates, takeResult, install, remoteReady, remote: remoteFor, EFFECT_KEYS, ENV_DISABLED };
 })();
-if (process.versions.electron && process.type === "browser") t3xUpdateMain.install(require("electron"), t3xServerMain.guard, t3xHostVersion);
+if (process.versions.electron && process.type === "browser") t3xUpdateMain.install(require("electron"), t3xServerMain.guard, t3xHostVersion, t3xMainEffect);
 // @node-only
 module.exports = t3xUpdateMain;

@@ -252,8 +252,8 @@ module.exports = (test) => {
   });
 
   test("主进程补丁：拼起来能编译，preload 调的每个通道主进程都登记了，T3 的更新通道由宿主接管", async () => {
-    const { mainServerPatch, preloadPatch } = require("../lib/patch-server.cjs");
-    const code = mainServerPatch.apply("/* T3 main.cjs */");
+    const { mainServerPatch, preloadPatch, REMOTE_UPDATES } = require("../lib/patch-server.cjs");
+    const code = mainServerPatch.apply(`/* T3 main.cjs，带远程更新要改的三处\n${REMOTE_UPDATES.map(([anchor]) => anchor).join("\n")}\n*/`);
     new vm.Script(code); // 三个文件拼在同一个作用域：重名的顶层 const 在这里就报错
     const handled = [];
     const handlers = new Map();

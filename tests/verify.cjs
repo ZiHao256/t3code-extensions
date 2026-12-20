@@ -811,6 +811,7 @@ require("./internals-tests.cjs")(test);
 require("./win-tests.cjs")(test);
 require("./linux-tests.cjs")(test);
 require("./github-tests.cjs")(test);
+require("./remote-update-tests.cjs")(test, officialVersion === T3_VERSION ? readAsar(asarFile).read("apps/desktop/dist-electron/main.cjs").toString("utf8") : null);
 
 // 某个测试的 Promise 永远不结束时事件循环会排空，进程照样以 0 退出：没跑完就算失败
 process.on("exit", (code) => {
