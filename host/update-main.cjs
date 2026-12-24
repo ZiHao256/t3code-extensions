@@ -3,7 +3,7 @@
 // Extensions 关掉了 T3 的自动更新（T3CODE_DISABLE_AUTO_UPDATE），这里接管 T3 的更新通道（desktop:update-*），把宿主的新版报成
 // T3 的“本机 app 更新”：侧栏的更新按钮、设置里“版本”那一行照常用（查新版、下载和进度、确认后重启安装），界面全是 T3 自己的。
 // 别的机器在 T3 的“更新 N 台机器”里更新这台时，T3 主进程的远程更新流程也接到这个更新器上（见 remoteUpdates）。
-// 下载都在主进程里做（Electron 的 net 走系统代理）：本项目这个 tag 的源码包；官方版不是新版针对的 T3 版本时，再要官方安装包
+// 下载都在主进程里做（Electron 的 net 走系统代理）：本项目这个 tag 的源码包（Release 附件，下不了时用 GitHub 按提交打的）；官方版不是新版针对的 T3 版本时，再要官方安装包
 // （缓存里有就不下；手上有旧版的包时差量下载，见 update-diff.cjs；按官方更新清单的 sha512 核对过的留一份）。确认安装后用 Electron 当 Node
 // 跑新版的 install.cjs update（脱离本进程），然后退出 app；更新器等 app 完全退出后重装、重新打开，结果写到 update-result.json，
 // 下次启动时窗口里的宿主读出来提示（见 self-update.js）。
@@ -18,15 +18,18 @@ const t3xUpdateMain = (() => {
   const { promisify } = require("node:util");
   const { Readable } = require("node:stream");
   const { pipeline } = require("node:stream/promises");
+  const zlib = require("node:zlib");
   const D = typeof t3xUpdateDiff === "object" ? t3xUpdateDiff : require("./update-diff.cjs");
 
   // 查新版不用 GitHub API（不登录时每个出口 IP 每小时 60 次，共用代理时常被别人用光）：仓库页、releases/latest 的跳转和 git refs
-  // 由 github-main.cjs 读（deps.resolveLatest），package.json 和源码包从 raw / codeload 拿。仓库页给的仓库 ID 要对得上：
+  // 由 github-main.cjs 读（deps.resolveLatest），package.json 从 raw 拿，源码包从 Release 附件或 codeload 拿。仓库页给的仓库 ID 要对得上：
   // 仓库或账号改名、旧名字被别人占用时也不会下到别人的代码
   const REPO_ID = 1471226568;
   const REPO = { owner: "ZiHao256", repo: "t3code-extensions" }; // 找仓库页的起点，改了名 GitHub 会跳到新名字
   const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/; // 和 github-main.cjs 一致
   const NAME_RE = /^[A-Za-z0-9._-]{1,100}$/;
+  const MOVED = "GitHub 上的仓库对不上（可能改了名，旧名字被别人用了）";
+  const PACKAGE = "t3code-extensions.tar.gz"; // Release 附件：发版时用 git archive 打的源码包（见 docs/development.md），下载次数 GitHub 会记
   const OFFICIAL_APP = "/Applications/T3 Code (Beta).app"; // 和 install.cjs 的 DEFAULT_SOURCE 一致
   const OFFICIAL_EXE = "T3 Code (Beta).exe"; // Windows，和 lib/install-win.cjs 一致
   const OFFICIAL_LINUX = "/opt/T3 Code (Beta)"; // 官方 deb 装的位置，和 lib/linux.cjs 的 DEFAULT_SOURCE 一致
@@ -38,6 +41,7 @@ const t3xUpdateMain = (() => {
   const STALE_MS = 60 * 60 * 1000;
   const PREVIOUS_APP = "T3 Code Extensions.app"; // install.cjs update 换包时把旧版挪到下载目录里的名字
   const MAX = { source: 32 << 20, official: 1 << 30, meta: 4 << 20, blockmap: 64 << 20 }; // blockmap：解压后
+  const TIMEOUT = { meta: 30_000, asset: 30_000, source: 120_000 }; // 毫秒，从请求到收完；附件短一些，它太慢时还有源码包
   // T3 0.1.17 的更新通道（和 0.1.15、0.1.16 一样）（preload 里 desktopBridge 的 getUpdateState / checkForUpdate / downloadUpdate / installUpdate / setUpdateChannel / onUpdateState）
   const CH = {
     state: "desktop:update-state",
@@ -75,9 +79,20 @@ const t3xUpdateMain = (() => {
     return i >= 0 && x[i] > y[i];
   };
 
-  /** 下载到文件；超过上限、没下完都报错。onProgress(已下载, 总大小或 0)。返回总大小（服务器没给时 0）。 */
-  async function download(fetch, url, file, max, onProgress) {
-    const res = await fetch(url);
+  /** run(signal) 最多跑 ms 毫秒：网络中途卡住时停下报错，不然更新会一直停在“检查中”“下载中”。 */
+  async function within(ms, url, run) {
+    const signal = AbortSignal.timeout(ms);
+    try {
+      return await run(signal);
+    } catch (error) {
+      if (signal.aborted) fail(`${ms / 1000} 秒没下完：${url}`);
+      throw error;
+    }
+  }
+
+  /** 下载到文件；超过上限、没下完都报错。onProgress(已下载, 总大小或 0)。signal 可以中途停下。返回总大小（服务器没给时 0）。 */
+  async function download(fetch, url, file, max, onProgress, signal) {
+    const res = await fetch(url, { signal });
     if (!res.ok) fail(`下载失败（HTTP ${res.status}）：${url}`);
     const total = Number(res.headers.get("content-length")) || 0;
     if (total > max) fail(`${url} 超过 ${max >> 20} MB`);
@@ -94,6 +109,7 @@ const t3xUpdateMain = (() => {
         }
       },
       fs.createWriteStream(file, { mode: 0o600 }),
+      { signal },
     );
     if (total && got !== total) fail(`没有下载完整：${url}`);
     return total;
@@ -145,18 +161,19 @@ const t3xUpdateMain = (() => {
   const needsOfficial = (t3Version, { home, arch, official, platform }) => official !== t3Version && !fs.existsSync(path.join(cacheDir(home, platform), officialFile(t3Version, arch, platform)));
 
   /** 下载到内存，边读边数，超过 max 就停。 */
-  async function fetchBytes(fetch, url, max) {
-    const res = await fetch(url);
-    if (!res.ok) fail(`下载失败（HTTP ${res.status}）：${url}`);
-    const chunks = [];
-    let got = 0;
-    for await (const chunk of Readable.fromWeb(res.body)) {
-      got += chunk.length;
-      if (got > max) fail(`${url} 超过 ${max >> 20} MB`);
-      chunks.push(chunk);
-    }
-    return Buffer.concat(chunks);
-  }
+  const fetchBytes = (fetch, url, max) =>
+    within(TIMEOUT.meta, url, async (signal) => {
+      const res = await fetch(url, { signal });
+      if (!res.ok) fail(`下载失败（HTTP ${res.status}）：${url}`);
+      const chunks = [];
+      let got = 0;
+      for await (const chunk of Readable.fromWeb(res.body, { signal })) {
+        got += chunk.length;
+        if (got > max) fail(`${url} 超过 ${max >> 20} MB`);
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks);
+    });
 
   /** 能当差量旧包的：缓存里别的版本的官方包；官方 T3 自己的更新器留下的包（按官方版的版本算，不是那一版时大小核对不上）。没有返回 null。 */
   function oldPackage({ home, platform, arch, official, version, root }) {
@@ -221,9 +238,9 @@ const t3xUpdateMain = (() => {
   /**
    * 下载并解开这一版，返回下载目录和更新器的命令行参数。release：{ tag: "vX.Y.Z", sha: tag 指向的提交, owner, repo }（查新版时读的就是这个提交的 package.json）。
    * 没准备好时删掉这次的下载目录。
-   * deps：fetch、home、arch、official（官方版的版本号）、progress({ step, got, total })、platform（默认本机）。
+   * deps：fetch、repoPage（同 latestRelease）、home、arch、official（官方版的版本号）、progress({ step, got, total })、platform（默认本机）。
    */
-  async function prepare(release, { fetch, home, arch, official, progress, platform = process.platform }) {
+  async function prepare(release, { fetch, repoPage, home, arch, official, progress, platform = process.platform }) {
     const { tag, sha, owner, repo } = release ?? {};
     if (typeof tag !== "string" || !TAG_RE.test(tag)) fail(`版本号无效：${String(tag).slice(0, 40)}`);
     if (typeof sha !== "string" || !SHA_RE.test(sha)) fail("提交号无效");
@@ -241,27 +258,57 @@ const t3xUpdateMain = (() => {
     }
     const work = fs.mkdtempSync(path.join(root, "work-"));
     try {
-      return await fill(work, { tag, sha, owner, repo }, { fetch, home, arch, official, progress, platform, root });
+      return await fill(work, { tag, sha, owner, repo }, { fetch, repoPage, home, arch, official, progress, platform, root });
     } catch (error) {
       fs.rmSync(work, { recursive: true, force: true });
       throw error;
     }
   }
 
-  async function fill(work, { tag, sha, owner, repo }, { fetch, home, arch, official, progress, platform, root }) {
-    const tgz = path.join(work, "source.tar.gz");
-    await download(fetch, `https://codeload.github.com/${owner}/${repo}/tar.gz/${sha}`, tgz, MAX.source, (got, total) => progress({ step: "source", got, total }));
+  /** 按名字从 GitHub 拿的东西，拿完再看一次仓库页：名字这期间没换主人，才算这个仓库的（改名后旧名字可能被别人占用）。 */
+  async function assertRepo(repoPage, { owner, repo }) {
+    const now = await repoPage(owner, repo);
+    if (now.repoId !== REPO_ID || now.owner !== owner || now.repo !== repo) fail(MOVED);
+  }
+
+  /** git archive 写在包头里的提交号（pax 全局头，在最前面 1 KB 里）；不是它打的包返回 null。 */
+  function archiveCommit(file) {
+    const head = zlib.gunzipSync(fs.readFileSync(file).subarray(0, 4096), { finishFlush: zlib.constants.Z_SYNC_FLUSH });
+    return /^pax_global_header\0[^]*\d comment=([0-9a-f]{40})\n/.exec(head.toString("latin1", 0, 1024))?.[1] ?? null;
+  }
+
+  async function fill(work, { tag, sha, owner, repo }, { fetch, repoPage, home, arch, official, progress, platform, root }) {
     const src = path.join(work, "source");
-    fs.mkdirSync(src);
-    await promisify(execFile)(TAR, ["-xzf", tgz, "-C", src, "--strip-components=1"]); // 异步，不卡主进程
+    // 每次下载各用各的文件名：超时停下的那次可能还有没写完的，写到同一个文件会弄坏后下的
+    const get = async (name, url, ms, check) => {
+      const tgz = path.join(work, name);
+      fs.rmSync(src, { recursive: true, force: true }); // 上一次解了一半的
+      await within(ms, url, (signal) => download(fetch, url, tgz, MAX.source, (got, total) => progress({ step: "source", got, total }), signal));
+      await check?.(tgz);
+      fs.mkdirSync(src);
+      await promisify(execFile)(TAR, ["-xzf", tgz, "-C", src, "--strip-components=1"]); // 异步，不卡主进程
+      let pkg;
+      try {
+        pkg = JSON.parse(fs.readFileSync(path.join(src, "package.json"), "utf8"));
+      } catch {
+        fail(`${tag} 里没有可读的 package.json`);
+      }
+      // 更新器起来以后 app 就退出了：脚本不对就在这里停下，用户还在 app 里
+      if (pkg?.version !== tag.slice(1) || !VERSION_RE.test(pkg?.t3Version ?? "") || !fs.existsSync(path.join(src, "install.cjs"))) fail(`${tag} 不是能自动更新的版本`);
+      return pkg;
+    };
+    // 先用 Release 附件；没传、下不了、太慢、包不对都不影响更新：改下 GitHub 按提交号打的。
+    // 包头里的提交号是打包时写的，只防传错包，防不了有人换附件；能换附件的人也能直接发新版，这里不另外防
     let pkg;
     try {
-      pkg = JSON.parse(fs.readFileSync(path.join(src, "package.json"), "utf8"));
-    } catch {
-      fail(`${tag} 里没有可读的 package.json`);
+      pkg = await get(PACKAGE, `https://github.com/${owner}/${repo}/releases/download/${tag}/${PACKAGE}`, TIMEOUT.asset, async (tgz) => {
+        if (archiveCommit(tgz) !== sha) fail(`${PACKAGE} 不是 ${tag} 的提交打的`);
+        await assertRepo(repoPage, { owner, repo });
+      });
+    } catch (error) {
+      console.error(`t3x: 没用上 Release 附件（${errorText(error)}），改下源码包`);
+      pkg = await get("source.tar.gz", `https://codeload.github.com/${owner}/${repo}/tar.gz/${sha}`, TIMEOUT.source);
     }
-    // 更新器起来以后 app 就退出了：脚本不对就在这里停下，用户还在 app 里
-    if (pkg?.version !== tag.slice(1) || !VERSION_RE.test(pkg?.t3Version ?? "") || !fs.existsSync(path.join(src, "install.cjs"))) fail(`${tag} 不是能自动更新的版本`);
     if (official !== pkg.t3Version) {
       const v = pkg.t3Version;
       // Windows 的官方包是安装程序，只能拿来把官方版升上去：官方版比要的还新时用不上
@@ -278,21 +325,19 @@ const t3xUpdateMain = (() => {
    * repoPage(owner, repo) 是它的 page：{ repoId, owner, repo }。
    */
   async function latestRelease({ fetch, resolveLatest, repoPage }, current) {
-    const moved = () => fail("GitHub 上的仓库对不上（可能改了名，旧名字被别人用了）");
     const r = await resolveLatest();
-    if (r?.repoId !== REPO_ID) moved();
+    if (r?.repoId !== REPO_ID) fail(MOVED);
     const tag = r.ref ?? "";
     const version = tag.replace(/^v/, "");
     if (!TAG_RE.test(tag) || !newer(version, current)) return null;
     if (!SHA_RE.test(r.sha ?? "")) fail("GitHub 没有返回有效的提交");
-    // 标签和提交号是按名字读的：读完再看一次仓库页，名字这期间没换主人，提交才算这个仓库的（之后按提交号下载，内容就定了）
-    const again = await repoPage(r.owner, r.repo);
-    if (again.repoId !== REPO_ID || again.owner !== r.owner || again.repo !== r.repo) moved();
+    await assertRepo(repoPage, r); // 标签和提交号是按名字读的
+    const text = (await fetchBytes(fetch, `https://raw.githubusercontent.com/${r.owner}/${r.repo}/${r.sha}/package.json`, MAX.meta)).toString("utf8");
     let pkg;
     try {
-      pkg = JSON.parse((await fetchBytes(fetch, `https://raw.githubusercontent.com/${r.owner}/${r.repo}/${r.sha}/package.json`, MAX.meta)).toString("utf8"));
-    } catch (error) {
-      fail(/^t3x: 下载失败/.test(error.message) ? errorText(error) : `${tag} 不是能自动更新的版本`);
+      pkg = JSON.parse(text);
+    } catch {
+      fail(`${tag} 不是能自动更新的版本`);
     }
     if (pkg?.version !== version || !VERSION_RE.test(pkg?.t3Version ?? "")) fail(`${tag} 不是能自动更新的版本`);
     return { tag, sha: r.sha, owner: r.owner, repo: r.repo, version, t3Version: pkg.t3Version };

@@ -11,14 +11,16 @@
 ```text
 帮我在这台 Mac 上安装 T3 Code Extensions（https://github.com/ZiHao256/t3code-extensions）。
 1. 检查前提：/Applications/T3 Code (Beta).app 存在，读出它 Contents/Info.plist 里的 CFBundleShortVersionString；node -v 是 22 以上。
-2. 按这个仓库 README 里的对照表选版本：T3 Code 0.1.17 用 main 分支，0.1.16 用 v0.13.0 标签，0.1.15 用 v0.12.1 标签，0.1.14 用 v0.11.1 标签，0.1.13 用 v0.10.0 标签，0.1.12 用 v0.5.0 标签，0.1.11 用 v0.1.0 标签；其他版本停下来告诉我，不要安装。
-3. 把仓库 clone 到 ~/t3code-extensions（已存在就更新到对应版本），在里面运行 npm test，失败就停下把输出给我。
+2. 按这个仓库 README 里的对照表选版本：T3 Code 0.1.17 用最新的 Release，0.1.16 用 v0.13.0 标签，0.1.15 用 v0.12.1 标签，0.1.14 用 v0.11.1 标签，0.1.13 用 v0.10.0 标签，0.1.12 用 v0.5.0 标签，0.1.11 用 v0.1.0 标签；其他版本停下来告诉我，不要安装。
+3. 放到 ~/t3code-extensions（已经存在就先问我怎么处理）：最新的 Release 下载 https://github.com/ZiHao256/t3code-extensions/releases/latest/download/t3code-extensions.tar.gz 解压到家目录，旧版本 clone 仓库并切到对应标签。在里面运行 npm test，失败就停下把输出给我。
 4. 问我要“和官方版共用数据”还是“独立数据（--isolated，可以和官方版同时开）”。共用数据时先提醒我退出 T3 Code，等我确认后再运行 node install.cjs install（独立数据加 --isolated）。
 5. 运行 node install.cjs status，把输出给我，然后打开 ~/Applications/T3 Code Extensions.app。
 不要用 sudo，不要修改 /Applications 里的官方应用。
 ```
 
 ## 手动安装
+
+先按 [README](../README.md#快速开始) 下载、解压，再在 `t3code-extensions` 目录里运行需要的那一行（不要整段复制，最后一行是卸载）：
 
 ```sh
 node install.cjs install             # 和官方版共用 ~/.t3（会话、项目、设置），两者不能同时开

@@ -51,7 +51,7 @@ Requirements: the official T3 Code (Beta) (on macOS in `/Applications`, on Windo
 
 | T3 Code | Use |
 |---|---|
-| 0.1.17 | The latest `main` |
+| 0.1.17 | [The latest release](https://github.com/ZiHao256/t3code-extensions/releases/latest) (the commands below) |
 | 0.1.16 | [v0.13.0](https://github.com/ZiHao256/t3code-extensions/releases/tag/v0.13.0) (`git clone --branch v0.13.0 …`) |
 | 0.1.15 | [v0.12.1](https://github.com/ZiHao256/t3code-extensions/releases/tag/v0.12.1) (`git clone --branch v0.12.1 …`) |
 | 0.1.14 | [v0.11.1](https://github.com/ZiHao256/t3code-extensions/releases/tag/v0.11.1) (`git clone --branch v0.11.1 …`) |
@@ -59,15 +59,24 @@ Requirements: the official T3 Code (Beta) (on macOS in `/Applications`, on Windo
 | 0.1.12 | [v0.5.0](https://github.com/ZiHao256/t3code-extensions/releases/tag/v0.5.0) (`git clone --branch v0.5.0 …`) |
 | 0.1.11 | [v0.1.0](https://github.com/ZiHao256/t3code-extensions/releases/tag/v0.1.0) (`git clone --branch v0.1.0 …`) |
 
+Download and extract it in a new, empty folder (otherwise it can get mixed up with files from an earlier download):
+
 ```sh
-git clone https://github.com/ZiHao256/t3code-extensions && cd t3code-extensions
+curl -fLO https://github.com/ZiHao256/t3code-extensions/releases/latest/download/t3code-extensions.tar.gz
+tar -xzf t3code-extensions.tar.gz
+cd t3code-extensions
+```
+
+Then install it one of two ways:
+
+```sh
 node install.cjs install             # shares ~/.t3 with the official app; the two can't run at the same time
 node install.cjs install --isolated  # or: separate data, can run alongside the official app
 ```
 
 The installed app is `~/Applications/T3 Code Extensions.app`. After that, update the host with the update button in T3's sidebar. To have a coding agent install it, or for the install steps, uninstalling and switching from older versions, see [Install and update](docs/install.en.md).
 
-On Windows x64 the commands are the same (run them in PowerShell); then open T3 Code Extensions from the Start menu. The Windows version has in-app updates from 0.9.1; 0.9.0 needs one manual update, see [Install and update](docs/install.en.md#windows).
+On Windows x64 the commands are the same (run them in PowerShell, with `curl.exe` instead of `curl` on the first line); then open T3 Code Extensions from the Start menu. The Windows version has in-app updates from 0.9.1; 0.9.0 needs one manual update, see [Install and update](docs/install.en.md#windows).
 
 On Linux (x64, arm64) the commands are the same; without the official deb installed, add the path of the official `.deb` or `.AppImage` at the end. On Ubuntu, install uses sudo to add an AppArmor profile for the sandbox, see [Install and update](docs/install.en.md#linux).
 

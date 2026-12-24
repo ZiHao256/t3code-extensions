@@ -11,14 +11,16 @@ Paste this to Claude Code, Codex or another coding agent:
 ```text
 Install T3 Code Extensions (https://github.com/ZiHao256/t3code-extensions) on this Mac.
 1. Check the prerequisites: /Applications/T3 Code (Beta).app exists (read CFBundleShortVersionString from its Contents/Info.plist) and node -v is 22 or later.
-2. Pick the version from the table in that README: T3 Code 0.1.17 uses the main branch, 0.1.16 uses the v0.13.0 tag, 0.1.15 uses the v0.12.1 tag, 0.1.14 uses the v0.11.1 tag, 0.1.13 uses the v0.10.0 tag, 0.1.12 uses the v0.5.0 tag, 0.1.11 uses the v0.1.0 tag. For any other version, stop and tell me.
-3. Clone the repository to ~/t3code-extensions (or update an existing checkout to that version) and run npm test there. If it fails, stop and show me the output.
+2. Pick the version from the table in that README: T3 Code 0.1.17 uses the latest release, 0.1.16 uses the v0.13.0 tag, 0.1.15 uses the v0.12.1 tag, 0.1.14 uses the v0.11.1 tag, 0.1.13 uses the v0.10.0 tag, 0.1.12 uses the v0.5.0 tag, 0.1.11 uses the v0.1.0 tag. For any other version, stop and tell me.
+3. Put it in ~/t3code-extensions (if that already exists, ask me what to do first): for the latest release, download https://github.com/ZiHao256/t3code-extensions/releases/latest/download/t3code-extensions.tar.gz and extract it in the home folder; for an older version, clone the repository and check out its tag. Run npm test there. If it fails, stop and show me the output.
 4. Ask me whether to share data with the official app or use separate data (--isolated, can run alongside the official app). For shared data, remind me to quit T3 Code first and wait for my confirmation, then run node install.cjs install (add --isolated for separate data).
 5. Run node install.cjs status, show me the output, then open ~/Applications/T3 Code Extensions.app.
 Do not use sudo and do not modify the official app in /Applications.
 ```
 
 ## Install manually
+
+Download and extract it as shown in the [README](../README.en.md#quick-start), then run the line you need in the `t3code-extensions` folder (don't paste the whole block: the last line uninstalls):
 
 ```sh
 node install.cjs install             # shares ~/.t3 (threads, projects, settings) with the official app; the two can't run at the same time

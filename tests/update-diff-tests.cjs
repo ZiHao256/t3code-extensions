@@ -1,7 +1,6 @@
 "use strict";
 // 官方安装包的差量下载（host/update-diff.cjs）和主进程怎么用它（update-main.cjs 的 prepare，含 Windows 的安装程序、装官方版这一步）。
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
@@ -10,6 +9,7 @@ const path = require("node:path");
 const zlib = require("node:zlib");
 const D = require("../host/update-diff.cjs");
 const updateMain = require("../host/update-main.cjs");
+const { prepare, sourceTarball, withCommit } = require("./fake-source.cjs");
 
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const DL = "https://github.com/pingdotgg/t3code/releases/download";
@@ -37,17 +37,6 @@ function server(files, { noRange = new Set() } = {}) {
     return new Response(body.subarray(start, end + 1), { status: 206, headers: { "content-range": `bytes ${start}-${end}/${body.length}` } });
   };
   return Object.assign(fetch, { seen });
-}
-
-/** 和 GitHub 源码包一样带一层外壳目录的 tar.gz。 */
-function sourceTarball(dir, pkg) {
-  const top = path.join(dir, "pkg", "t3code-extensions-x");
-  fs.mkdirSync(top, { recursive: true });
-  fs.writeFileSync(path.join(top, "package.json"), JSON.stringify(pkg));
-  fs.writeFileSync(path.join(top, "install.cjs"), "");
-  const out = path.join(dir, "src.tgz");
-  execFileSync("tar", ["-czf", out, "-C", path.join(dir, "pkg"), "t3code-extensions-x"]);
-  return fs.readFileSync(out);
 }
 
 module.exports = (test) => {
@@ -110,7 +99,7 @@ module.exports = (test) => {
 
   const SHA1 = "b".repeat(40);
   const REL = { tag: "v0.6.0", sha: SHA1, owner: "ZiHao256", repo: "t3code-extensions" };
-  const SOURCE = `https://codeload.github.com/ZiHao256/t3code-extensions/tar.gz/${SHA1}`;
+  const SOURCE = "https://github.com/ZiHao256/t3code-extensions/releases/download/v0.6.0/t3code-extensions.tar.gz";
 
   test("自动更新（主进程）：Windows 下安装程序，拿缓存里的旧版做差量，拼不成改下整包；官方版比要的新时不下", async () => {
     const dir = tmp("t3x-diff-");
@@ -122,7 +111,7 @@ module.exports = (test) => {
       const root = updateMain.cacheDir(home, "win32");
       assert.equal(root, path.join(home, "AppData", "Local", "t3code-extensions"));
       fs.mkdirSync(root, { recursive: true });
-      const tgz = sourceTarball(dir, { version: "0.6.0", t3Version: "0.1.13" });
+      const tgz = withCommit(sourceTarball(dir, { version: "0.6.0", t3Version: "0.1.13" }), SHA1);
       const oldPkg = pack([["a", 5000], ["b", 7000]]);
       const newPkg = pack([["b", 7000], ["x", 300], ["a", 5000]]);
       fs.writeFileSync(path.join(root, "T3-Code-0.1.12-x64.exe"), oldPkg.bytes);
@@ -136,7 +125,7 @@ module.exports = (test) => {
       };
       const deps = { home, arch: "x64", platform: "win32", official: "0.1.12", progress() {} };
       let fetch = server(files);
-      const p = await updateMain.prepare(REL, { ...deps, fetch });
+      const p = await prepare(REL, { ...deps, fetch });
       assert(fs.readFileSync(path.join(p.work, "official.exe")).equals(newPkg.bytes), "Windows 的官方包是安装程序，放在 official.exe");
       assert.deepEqual(fetch.seen.slice(-1), [`${NEW} bytes=7000-7299`], "只下了旧版里没有的那段");
       assert.deepEqual(fs.readdirSync(root).filter((n) => n.startsWith("T3-Code-")), ["T3-Code-0.1.13-x64.exe"], "新的留在缓存里，旧的删掉");
@@ -146,7 +135,7 @@ module.exports = (test) => {
       fs.rmSync(path.join(root, "T3-Code-0.1.13-x64.exe"));
       fs.writeFileSync(path.join(root, "T3-Code-0.1.12-x64.exe"), oldPkg.bytes);
       fetch = server(files, { noRange: new Set([NEW]) });
-      const q = await updateMain.prepare(REL, { ...deps, fetch });
+      const q = await prepare(REL, { ...deps, fetch });
       assert(fs.readFileSync(path.join(q.work, "official.exe")).equals(newPkg.bytes));
       assert.equal(fetch.seen.at(-1), NEW, "最后下了整包");
       assert.match(errors.at(-1), /没能差量下载（服务器没有按范围返回（HTTP 200））/);
@@ -157,20 +146,20 @@ module.exports = (test) => {
       fs.mkdirSync(path.dirname(theirs), { recursive: true });
       fs.writeFileSync(theirs, oldPkg.bytes);
       fetch = server(files);
-      await updateMain.prepare(REL, { ...deps, fetch });
+      await prepare(REL, { ...deps, fetch });
       assert(fetch.seen.includes(`${DL}/v0.1.12/T3-Code-0.1.12-x64.exe.blockmap`) && fetch.seen.at(-1) === `${NEW} bytes=7000-7299`);
       fs.rmSync(path.join(root, "T3-Code-0.1.13-x64.exe"));
       fs.writeFileSync(theirs, "short");
       fetch = server(files);
-      await updateMain.prepare(REL, { ...deps, fetch });
+      await prepare(REL, { ...deps, fetch });
       assert.equal(fetch.seen.at(-1), NEW);
       assert.match(errors.at(-1), /分块索引和包的大小对不上/);
 
       // Windows 的官方包只能把官方版升上去：官方版比要的还新时不下
       fetch = server(files);
-      await assert.rejects(updateMain.prepare(REL, { ...deps, official: "0.1.14", fetch }), /官方 T3 Code 已经是 0\.1\.14，比这一版针对的 0\.1\.13 新/);
+      await assert.rejects(prepare(REL, { ...deps, official: "0.1.14", fetch }), /官方 T3 Code 已经是 0\.1\.14，比这一版针对的 0\.1\.13 新/);
       assert.deepEqual(fetch.seen, [SOURCE]);
-      const same = await updateMain.prepare(REL, { ...deps, official: "0.1.13", fetch });
+      const same = await prepare(REL, { ...deps, official: "0.1.13", fetch });
       assert(!fs.existsSync(path.join(same.work, "official.exe")), "官方版已经是这一版：不下");
     } finally {
       console.error = quiet;
@@ -188,7 +177,7 @@ module.exports = (test) => {
       assert.equal(root, path.join(dir, "xdg", "t3code-extensions"));
       fs.mkdirSync(root, { recursive: true });
       fs.writeFileSync(path.join(root, "T3-Code-0.1.12-arm64.AppImage"), "old"); // 旧版：不拿它做差量，留下新的后删掉
-      const tgz = sourceTarball(dir, { version: "0.6.0", t3Version: "0.1.13" });
+      const tgz = withCommit(sourceTarball(dir, { version: "0.6.0", t3Version: "0.1.13" }), SHA1);
       const arm = Buffer.from("appimage-arm64");
       const x64 = Buffer.from("appimage-x64");
       const files = {
@@ -200,27 +189,27 @@ module.exports = (test) => {
       };
       const deps = { home, arch: "arm64", platform: "linux", official: null, progress() {} };
       let fetch = server(files);
-      const p = await updateMain.prepare(REL, { ...deps, fetch });
+      const p = await prepare(REL, { ...deps, fetch });
       assert(fs.readFileSync(path.join(p.work, "official.AppImage")).equals(arm));
       assert.deepEqual(fetch.seen, [SOURCE, `${DL}/v0.1.13/latest-linux-arm64.yml`, `${DL}/v0.1.13/T3-Code-arm64.AppImage`], "官方文件名不带版本；不要分块索引");
       assert.deepEqual(fs.readdirSync(root).filter((n) => n.startsWith("T3-Code-")), ["T3-Code-0.1.13-arm64.AppImage"], "缓存里的带版本，只留一个");
       fetch = server(files);
-      await updateMain.prepare(REL, { ...deps, fetch });
+      await prepare(REL, { ...deps, fetch });
       assert.deepEqual(fetch.seen, [SOURCE, `${DL}/v0.1.13/latest-linux-arm64.yml`], "缓存核对得上：不再下");
       fetch = server(files);
-      const q = await updateMain.prepare(REL, { ...deps, arch: "x64", fetch });
+      const q = await prepare(REL, { ...deps, arch: "x64", fetch });
       assert.equal(fetch.seen.at(-1), `${DL}/v0.1.13/T3-Code-x86_64.AppImage`);
       assert(fs.readFileSync(path.join(q.work, "official.AppImage")).equals(x64));
       // 下的和清单对不上：删掉、报错，下载目录也不留
       fetch = server({ ...files, [`${DL}/v0.1.13/T3-Code-arm64.AppImage`]: Buffer.from("tampered") });
       const works = () => fs.readdirSync(root).filter((n) => n.startsWith("work-")).length;
       const before = works();
-      await assert.rejects(updateMain.prepare(REL, { ...deps, fetch }), /下载的 T3-Code-arm64\.AppImage 校验不对/);
+      await assert.rejects(prepare(REL, { ...deps, fetch }), /下载的 T3-Code-arm64\.AppImage 校验不对/);
       assert.equal(works(), before);
       assert(!fs.existsSync(path.join(root, "T3-Code-0.1.13-arm64.AppImage")));
       // /opt 里的官方版已经是这一版：从它做，不下
       fetch = server(files);
-      const same = await updateMain.prepare(REL, { ...deps, official: "0.1.13", fetch });
+      const same = await prepare(REL, { ...deps, official: "0.1.13", fetch });
       assert(!fs.existsSync(path.join(same.work, "official.AppImage")));
       assert.deepEqual(fetch.seen, [SOURCE]);
     } finally {
@@ -234,7 +223,7 @@ module.exports = (test) => {
     const dir = tmp("t3x-diff-");
     try {
       const home = path.join(dir, "home");
-      const tgz = sourceTarball(dir, { version: "0.6.0", t3Version: "0.1.13" });
+      const tgz = withCommit(sourceTarball(dir, { version: "0.6.0", t3Version: "0.1.13" }), SHA1);
       const NEW = `${DL}/v0.1.13/T3-Code-0.1.13-x64.exe`;
       const exe = Buffer.from("installer");
       const fetch = server({

@@ -51,7 +51,7 @@
 
 | T3 Code | 用这个版本 |
 |---|---|
-| 0.1.17 | 最新的 `main` |
+| 0.1.17 | [最新版本](https://github.com/ZiHao256/t3code-extensions/releases/latest)（下面的命令） |
 | 0.1.16 | [v0.13.0](https://github.com/ZiHao256/t3code-extensions/releases/tag/v0.13.0)（`git clone --branch v0.13.0 …`） |
 | 0.1.15 | [v0.12.1](https://github.com/ZiHao256/t3code-extensions/releases/tag/v0.12.1)（`git clone --branch v0.12.1 …`） |
 | 0.1.14 | [v0.11.1](https://github.com/ZiHao256/t3code-extensions/releases/tag/v0.11.1)（`git clone --branch v0.11.1 …`） |
@@ -59,15 +59,24 @@
 | 0.1.12 | [v0.5.0](https://github.com/ZiHao256/t3code-extensions/releases/tag/v0.5.0)（`git clone --branch v0.5.0 …`） |
 | 0.1.11 | [v0.1.0](https://github.com/ZiHao256/t3code-extensions/releases/tag/v0.1.0)（`git clone --branch v0.1.0 …`） |
 
+先新建一个空目录，在里面下载、解压（不然可能和以前下载的旧文件混在一起）：
+
 ```sh
-git clone https://github.com/ZiHao256/t3code-extensions && cd t3code-extensions
+curl -fLO https://github.com/ZiHao256/t3code-extensions/releases/latest/download/t3code-extensions.tar.gz
+tar -xzf t3code-extensions.tar.gz
+cd t3code-extensions
+```
+
+再装，两种选一种：
+
+```sh
 node install.cjs install             # 和官方版共用 ~/.t3，两者不能同时开
 node install.cjs install --isolated  # 或者：独立数据，可以和官方版同时开
 ```
 
 装好的应用在 `~/Applications/T3 Code Extensions.app`。之后用 T3 侧栏的更新按钮更新宿主。想让 coding agent 代装，或者想了解安装过程、卸载、从旧版切换，见[安装与更新](docs/install.md)。
 
-Windows x64 上命令一样（在 PowerShell 里运行），装好后从开始菜单打开「T3 Code Extensions」。Windows 版 0.9.1 起有应用内更新，0.9.0 要手动更新一次，见[安装与更新](docs/install.md#windows)。
+Windows x64 上命令一样（在 PowerShell 里运行，第一行的 `curl` 换成 `curl.exe`），装好后从开始菜单打开「T3 Code Extensions」。Windows 版 0.9.1 起有应用内更新，0.9.0 要手动更新一次，见[安装与更新](docs/install.md#windows)。
 
 Linux（x64、arm64）上命令也一样，没装官方 deb 时把官方 `.deb` 或 `.AppImage` 的路径加在最后；Ubuntu 上安装时会用 sudo 加一份 AppArmor 配置给沙箱用，见[安装与更新](docs/install.md#linux)。
 
