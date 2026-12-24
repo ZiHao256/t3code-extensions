@@ -6,7 +6,7 @@
 // 停用、卸载时宿主去掉图标和小窗，T3 窗口关掉、重载时主进程去掉。
 const hasTray = (rec) => rec.manifest.permissions?.includes("tray") === true;
 const traySelectListeners = new Map(); // 扩展 id -> Set<fn>
-const trayPopups = new Map(); // 扩展 id -> { win, root, open, stop, subs }
+const trayPopups = new Map(); // 扩展 id -> { win, root, open, stop, token, opening, subs }
 const trayRedraws = new Map(); // 扩展 id -> 按上次的内容重画（图标环境变了时调）
 let trayHooked = false;
 let trayEnv = null; // 主进程给的图标环境 { platform, dark, scale }
@@ -17,7 +17,7 @@ const POPUP_BASE_CSS = "html,body{margin:0!important;padding:0!important;backgro
 
 function popupOf(id) {
   let p = trayPopups.get(id);
-  if (!p) trayPopups.set(id, (p = { win: null, root: null, open: false, stop: null, subs: new Set() }));
+  if (!p) trayPopups.set(id, (p = { win: null, root: null, open: false, stop: null, token: null, opening: null, subs: new Set() }));
   return p;
 }
 const emitPopup = (p) => {
@@ -50,6 +50,9 @@ function hookTray(tray) {
     if (!p) return;
     p.open = open === true;
     emitPopup(p);
+  });
+  tray.onReopen?.((extId, token, size) => {
+    if (trayPopups.has(extId)) reopenPopup(extId, size, tray, token).catch((error) => console.error(TAG, extId, "打开菜单栏小窗失败", error));
   });
 }
 
@@ -103,10 +106,13 @@ function mirrorDocument(doc) {
   return () => mo.disconnect();
 }
 
-/** 给带小窗的图标开 about:blank 小窗（主进程按 t3x-tray:<id>:<开窗口令> 认出来），已经开着就不重开。 */
+/**
+ * 给带小窗的图标开 about:blank 小窗（主进程按 t3x-tray:<id>:<开窗口令> 认出来），已经有了就不重开。
+ * 只看口令，不看 win.closed：主进程的小窗没了一定会发新口令，而 closed 和消息谁先到不一定。
+ */
 function ensurePopup(id, size, tray, token) {
   const p = popupOf(id);
-  if (p.win && !p.win.closed) return p;
+  if (p.win && (!token || token === p.token)) return p;
   if (!token) throw new Error(L("开不了菜单栏小窗", "Couldn’t open the menu bar popover")); // 主进程那边小窗还在、这边丢了（不该发生）
   const win = window.open("about:blank", `t3x-tray:${id}:${token}`, `width=${size.width},height=${size.height}`);
   if (!win) throw new Error(L("开不了菜单栏小窗", "Couldn’t open the menu bar popover"));
@@ -120,9 +126,28 @@ function ensurePopup(id, size, tray, token) {
   doc.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !e.defaultPrevented) tray.popover(id, false).catch(() => {});
   });
-  Object.assign(p, { win, root, open: false });
+  Object.assign(p, { win, root, token, open: false });
   emitPopup(p);
   return p;
+}
+
+const POPUP_READY_MS = 400;
+/** 新小窗能看了：样式表载完、画过一帧；一直载不完也不多等，免得点了图标没反应。 */
+function popupReady(win) {
+  const links = [...win.document.head.children].filter((n) => n.nodeName === "LINK" && !n.sheet && !n.disabled); // 停用的不会载入，也没有 load
+  const settled = (link) => new Promise((resolve) => ["load", "error"].forEach((ev) => link.addEventListener(ev, resolve)));
+  const painted = Promise.all(links.map(settled)).then(() => new Promise((resolve) => win.requestAnimationFrame(() => win.requestAnimationFrame(resolve))));
+  return Promise.race([painted, new Promise((resolve) => win.setTimeout(resolve, POPUP_READY_MS))]); // 用小窗的定时器：T3 窗口在后台时它自己的会被拖慢
+}
+
+/** macOS 上点图标：主进程已经销毁旧小窗，换一个新的，画好了叫它打开（原因见 tray-main.cjs 的 reopen）。 */
+async function reopenPopup(id, size, tray, token) {
+  const p = ensurePopup(id, size, tray, token);
+  const win = (p.opening = p.win);
+  await popupReady(win);
+  if (p.opening !== win) return; // 等的时候扩展关了它、停用了、又换了窗口，或者同一个口令来了两次、已经打开过
+  p.opening = null;
+  await tray.popover(id, true);
 }
 
 // 只清这边：窗口由主进程销毁（clear、不带 popover 的 set、窗口关掉时），这里 close() 只会被它当成“收起”
@@ -130,7 +155,7 @@ function closePopup(id) {
   const p = trayPopups.get(id);
   if (!p) return;
   p.stop?.();
-  Object.assign(p, { win: null, root: null, open: false, stop: null });
+  Object.assign(p, { win: null, root: null, open: false, stop: null, token: null, opening: null });
   emitPopup(p);
 }
 
@@ -251,7 +276,10 @@ function trayApi(rec, life) {
       return React.useMemo(
         () => ({
           open,
-          close: (opts) => send(() => bridge().popover(id, false, { focusWindow: opts?.focusWindow === true })),
+          close: (opts) => {
+            popupOf(id).opening = null; // 还没画好的也不打开了
+            return send(() => bridge().popover(id, false, { focusWindow: opts?.focusWindow === true }));
+          },
           resize: (size) => {
             // 重画时按 set 的内容再交一次：带上改过的大小，不缩回去
             for (const s of new Set([last, good])) if (s?.popover && size && typeof size === "object") s.popover = { width: size.width, height: size.height };

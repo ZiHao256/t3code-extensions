@@ -177,13 +177,22 @@ const t3xTrayMain = (() => {
       t.popover.focus();
       notify(t, true);
     };
+    // 开窗口令：没用掉之前一直是同一个，几次 set、几次点击叠在一起也不冲突
+    const openToken = (t) => (t.openToken ??= crypto.randomBytes(18).toString("base64url"));
+    // macOS 有时会把藏着的“所有桌面”面板钉死在某一个桌面：再显示时用户被带到那个桌面。app 查到的状态照样正常，重设属性也没用，新窗口才是好的
+    // （同类报告：OpenWhispr/openwhispr#2470、orkunisitmak/clipboardline#255）。所以每次点开都换新窗口：窗口里的宿主开好、画好后调 popover(true)
+    const reopen = (t) => {
+      kill(t);
+      if (!t.sender.isDestroyed()) t.sender.send("t3x:tray:reopen", t.id, openToken(t), t.size);
+    };
     // 点图标时小窗先失焦收起、再收到这次点击：刚收起的不要马上又打开
     const toggle = (key) => {
       const t = trays.get(key);
       if (!t?.size) return;
       if (t.popover?.isVisible()) return hide(t);
       if (Date.now() - t.hiddenAt < POPOVER.reopenMs) return;
-      show(t);
+      if (platform === "darwin") reopen(t);
+      else show(t);
     };
 
     function set(sender, id, spec) {
@@ -226,9 +235,7 @@ const t3xTrayMain = (() => {
         else t.popover.setSize(t.size.width, t.size.height);
         return {};
       }
-      // 还没有小窗：给窗口里的宿主一个开窗口令（没用掉之前一直是同一个，几次 set 叠在一起也不冲突）
-      t.openToken ??= crypto.randomBytes(18).toString("base64url");
-      return { openToken: t.openToken };
+      return { openToken: openToken(t) }; // 还没有小窗：让窗口里的宿主开
     }
 
     function clear(sender, id) {

@@ -91,7 +91,7 @@ my-ext/
 | `host.tray` | 说明 |
 |---|---|
 | `set({ title?, tooltip?, icon?, template?, status?, items?, popover? })` | 显示或更新图标。`icon` 是扩展包 `assets` 里的 PNG 路径，或者扩展自己画的 PNG data URL，文件最大 64 KB，宽最多 512、高最多 64 像素；也可以给 `{ onDark, onLight }` 两张（apiVersion 9），宿主按图标所在区域的深浅挑一张。`template` 默认 `true`：单色图，宿主按平台着色；彩色图要写 `false`。`status` 是 `{ color: "#rrggbb", text? }`（apiVersion 9，`text` 最多 40 字，要和 `icon` 一起用），宿主按平台画状态点和状态文字，不给或 `null` 是没有状态。`title` 是图标旁边的文字（最多 40 字），`title` 和 `icon` 至少要有一个。`tooltip` 是悬停说明（最多 1000 字）。`items` 最多 60 项：`{ id, label, detail?, tooltip?, disabled?, separatorBefore? }`，`detail` 是第二行小字，`tooltip` 是悬停说明（最多 1000 字），`disabled` 的项可以当分组标题。`popover` 是 `{ width, height }`（宽 240–560、高 60–760），有它时点图标开关小窗、右键弹 `items` 的菜单；没有时点开就是菜单。小窗大小以最近一次 `set` 或 `resize` 为准，所以每次 `set` 都要带上当前大小 |
-| `Popover` | 组件：`h(host.tray.Popover, null, 内容)` 把内容画进小窗。内容还在 T3 的 React 树里，hooks、`host.agent` 照常用。小窗照搬 T3 窗口的样式表和主题（深浅色），页面背景透明，圆角、边框、背景色由扩展自己画；还没 `set` 过 `popover` 时什么都不画。小窗收起时也照常排版（打开时大小已经对了），所以里面不要放一直在动的动画 |
+| `Popover` | 组件：`h(host.tray.Popover, null, 内容)` 把内容画进小窗。内容还在 T3 的 React 树里，hooks、`host.agent` 照常用。小窗照搬 T3 窗口的样式表和主题（深浅色），页面背景透明，圆角、边框、背景色由扩展自己画；还没 `set` 过 `popover` 时什么都不画。小窗收起时也照常排版（打开时大小已经对了），所以里面不要放一直在动的动画。macOS 上每次点图标都换一个新窗口，内容会重新挂载：要跨开关保留的状态（滚动位置、选中的标签页等）放在 `Popover` 外面的组件里 |
 | `usePopover()` | React hook：`{ open, close({ focusWindow? }), resize({ width, height }) }`。`open` 是小窗现在是否打开；`close({ focusWindow: true })` 收起后把 T3 窗口提到前面（打开会话时用）。小窗失焦或按 Esc 会收起（扩展处理了 Esc 并 `preventDefault` 时不收） |
 | `onSelect(fn)` | 点菜单项时先把 T3 窗口提到前面，再调 `fn(itemId)`。返回取消函数，停用时自动取消 |
 | `clear()` | 去掉图标和小窗 |

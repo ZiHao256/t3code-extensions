@@ -43,8 +43,14 @@ function fakeDoc() {
     hasAttribute(n) {
       return this.attrs.has(n);
     }
+    get disabled() {
+      return this.attrs.has("disabled");
+    }
     getAttribute(n) {
       return this.attrs.get(n) ?? null;
+    }
+    addEventListener(ev, fn) {
+      ((this.on ??= {})[ev] ??= []).push(fn);
     }
     get nextElementSibling() {
       const list = this.parentNode?.children ?? [];
@@ -66,7 +72,7 @@ function loadTray({ bridge, main, opened, observers }) {
   const bind = { portal: (children, root) => ({ portal: children, root }) };
   const window = {
     open(...args) {
-      const win = { args, closed: false, document: fakeDoc(), close() { this.closed = true; } };
+      const win = { args, closed: false, document: fakeDoc(), close() { this.closed = true; }, timers: [], setTimeout(fn, ms) { this.timers.push([fn, ms]); }, frames: [], requestAnimationFrame(fn) { this.frames.push(fn); } };
       opened.push(win);
       return win;
     },
@@ -91,6 +97,17 @@ module.exports = (test) => {
     const { electron, log, trays, sender, popover } = fakeElectron();
     const distrusted = [];
     const m = trayMain.createTrays(electron, (wc) => distrusted.push(wc), "darwin");
+    // macOS 上点图标先换新窗口：窗口里的宿主开好了再叫主进程打开
+    let win = null;
+    const click = () => {
+      trays[0].emit("click");
+      const [channel, id, token] = w1.sent.at(-1) ?? [];
+      if (channel !== "t3x:tray:reopen") return;
+      win = popover();
+      assert.equal(w1.handler(BLANK(id, token)).action, "allow");
+      w1.emit("did-create-window", win, BLANK(id, token));
+      m.popover(w1, id, true);
+    };
     const w1 = sender(1);
     m.intercept(w1);
     w1.setWindowOpenHandler(() => ({ action: "allow" })); // T3 自己的规则：这里假设它什么都放行
@@ -117,7 +134,7 @@ module.exports = (test) => {
     const other = popover();
     w1.emit("did-create-window", other, { url: "https://x.test/", frameName: "" });
     assert(distrusted.includes(other.webContents) && !other.destroyed, "T3 自己开的子窗也不当主窗口，但不动它");
-    const win = popover();
+    const first = (win = popover());
     w1.emit("did-create-window", win, BLANK("bar", openToken));
     assert(distrusted.includes(win.webContents), "小窗不能用宿主的 IPC");
     assert.deepEqual(win.webContents.handler(), { action: "deny" }, "小窗自己不能再开窗口");
@@ -128,12 +145,13 @@ module.exports = (test) => {
     assert(stray.destroyed, "口令对不上的 t3x-tray: 子窗关掉，不挂到图标上");
     assert.deepEqual(t3Popouts, [""], "T3 自己的子窗照样交给 T3；t3x-tray: 的小窗不当会话弹窗（不登记、不改缩放和开窗规则）");
 
-    trays[0].emit("click");
-    assert(win.visible);
+    click();
+    assert(first.destroyed && !first.visible && win !== first, "macOS 会把藏着的面板钉在某个桌面：藏过的不再显示，换新的");
+    assert(win.visible && distrusted.includes(win.webContents));
     assert.deepEqual(win.bounds, { x: 1074, y: 31, width: 360, height: 400 }, "图标正下方（离菜单栏留 6），右边不出屏幕");
     assert.deepEqual(w1.sent.at(-1), ["t3x:tray:popover", "bar", true]);
     assert.deepEqual(win.allSpaces, [true, { visibleOnFullScreen: true, skipTransformProcessType: true }], "不能让 Electron 藏 Dock：T3 会丢掉菜单栏");
-    trays[0].emit("click");
+    click();
     assert(!win.visible, "再点收起");
     assert.deepEqual(w1.sent.at(-1), ["t3x:tray:popover", "bar", false]);
 
@@ -142,12 +160,12 @@ module.exports = (test) => {
     win.emit("blur");
     assert(!win.visible, "失焦收起");
     assert.deepEqual(w1.sent.at(-1), ["t3x:tray:popover", "bar", false]);
-    trays[0].emit("click");
+    click();
     assert(!win.visible, "点图标导致的失焦：刚收起的不马上又打开");
     const realNow = Date.now;
     Date.now = () => realNow() + 1000;
     try {
-      trays[0].emit("click");
+      click();
     } finally {
       Date.now = realNow;
     }
@@ -187,6 +205,53 @@ module.exports = (test) => {
     assert(win2.destroyed && m.count() === 0, "窗口重载时图标和小窗都去掉");
   });
 
+  test("弹出小窗换新窗口：macOS 每次点开都换，没开好时再点、内容更新都不会卡住；Windows、Linux 一直用同一个", () => {
+    const make = (platform) => {
+      const fake = fakeElectron();
+      const m = trayMain.createTrays(fake.electron, () => {}, platform);
+      const w = fake.sender(1);
+      m.intercept(w);
+      const spec = { icon: PNG, popover: { width: 360, height: 400 } };
+      const open = (token) => {
+        const win = fake.popover();
+        if (w.handler(BLANK("bar", token)).action !== "allow") return null;
+        w.emit("did-create-window", win, BLANK("bar", token));
+        return win;
+      };
+      return { ...fake, m, w, spec, open, first: open(m.set(w, "bar", spec).openToken), reopens: () => w.sent.filter((x) => x[0] === "t3x:tray:reopen") };
+    };
+    const mac = make("darwin");
+    mac.m.resize(mac.w, "bar", { width: 320, height: 300 });
+    mac.trays[0].emit("click");
+    assert(mac.first.destroyed && !mac.log.includes("popover.show"), "旧的先销毁，新的好了才显示");
+    const [, , token, size] = mac.reopens()[0];
+    assert.deepEqual(size, { width: 320, height: 300 }, "新窗口按最近一次的大小开");
+    assert.equal(mac.m.set(mac.w, "bar", mac.spec).openToken, token, "还没开好时扩展更新内容：拿到的是同一个口令");
+    mac.trays[0].emit("click");
+    assert.equal(mac.reopens()[1][2], token, "还没开好又点：同一个口令再叫一次，窗口里那次失败了也能补上");
+    const second = mac.open(token);
+    assert(!second.visible);
+    mac.trays[0].emit("click");
+    const third = mac.open(mac.reopens()[2][2]);
+    assert(second.destroyed && third, "开好了还没显示时又点：再换一个");
+    mac.m.popover(mac.w, "bar", true);
+    assert(third.visible);
+
+    for (const platform of ["win32", "linux"]) {
+      const other = make(platform);
+      for (let i = 0; i < 3; i++) other.m.popover(other.w, "bar", i % 2 === 0);
+      other.m.popover(other.w, "bar", false);
+      const realNow = Date.now;
+      Date.now = () => realNow() + 1000;
+      try {
+        other.trays[0].emit("click");
+      } finally {
+        Date.now = realNow;
+      }
+      assert(other.first.visible && !other.first.destroyed && other.reopens().length === 0, platform);
+    }
+  });
+
   test("弹出小窗（窗口里）：照搬 T3 的样式和主题、portal 画内容、Esc 收起、开关状态、停用时关掉", async () => {
     const main = fakeDoc();
     main.documentElement.setAttribute("class", "dark");
@@ -198,6 +263,8 @@ module.exports = (test) => {
     const calls = [];
     let onPopover = null;
     let onEnv = null;
+    let onReopen = null;
+    let held = false; // 主进程处理 set 那会儿小窗还在：不发口令
     const bridge = {
       tray: {
         env: async () => ({ platform: "macos", dark: true, scale: 2 }),
@@ -205,13 +272,14 @@ module.exports = (test) => {
         set: async (id, spec) => {
           calls.push(["set", id, spec.popover ?? null, spec.icon?.slice(0, 22) ?? null]);
           if (spec.title === "bad") throw new Error("t3x: title 不对");
-          return spec.popover ? { openToken: TOKEN } : {};
+          return spec.popover && !held ? { openToken: TOKEN } : {};
         },
         clear: async (id) => calls.push(["clear", id]),
         popover: async (id, open, opts) => calls.push(["popover", id, open, opts ?? null]),
         resize: async (id, size) => calls.push(["resize", id, size]),
         onSelect: () => {},
         onPopover: (fn) => (onPopover = fn),
+        onReopen: (fn) => (onReopen = fn),
       },
     };
     const opened = [];
@@ -275,19 +343,88 @@ module.exports = (test) => {
     assert.equal(opened.length, 1, "小窗开着就不重开");
     assert.deepEqual(calls.at(-1), ["set", "bar", { width: 360, height: 400 }, "data:image/png;base64,"], "可以直接给扩展自己画的 PNG");
     await assert.rejects(api.set({ icon: "data:image/svg+xml;base64,AAAA" }), /PNG/);
+
+    // macOS 点图标：主进程销毁旧窗口、发新口令；这边换新窗口，样式表载完、画过一帧才叫它打开
+    const T2 = "U".repeat(24);
+    main.head.appendChild(Object.assign(main.createElement("link"), { rel: "stylesheet" }));
+    onReopen("bar", T2, { width: 360, height: 300 });
+    assert.deepEqual(opened[1].args, ["about:blank", `t3x-tray:bar:${T2}`, "width=360,height=300"], "旧窗口的 closed 还没变也换（销毁和消息不保证先后）");
+    assert(mo.dead && api.Popover({ children: "内容" }).root === opened[1].document.body.children[0], "内容画进新窗口，旧的不再同步样式");
+    await tick();
+    assert.notDeepEqual(calls.at(-1), ["popover", "bar", true, null], "样式表没载完先不打开");
+    const sheets = opened[1].document.head.children.filter((x) => x.nodeName === "LINK");
+    assert.equal(sheets.length, 2);
+    sheets[0].on.load[0]();
+    await tick();
+    assert.notDeepEqual(calls.at(-1), ["popover", "bar", true, null], "要等全部样式表");
+    sheets[1].on.error[0](); // 载不了的也算有结果
+    await tick();
+    const shows = () => calls.filter((c) => c[0] === "popover" && c[2] === true).length;
+    const frame = async (win) => {
+      for (const fn of win.frames.splice(0)) fn();
+      await tick();
+    };
+    await frame(opened[1]);
+    assert.equal(shows(), 0, "第一帧回调时还没画出来");
+    await frame(opened[1]);
+    assert.deepEqual(calls.at(-1), ["popover", "bar", true, null]);
+    assert.equal(shows(), 1);
+
+    // 主进程还没收到开窗时又点了一下：同一个口令来两次，只开一个窗口、只显示一次
+    const expire = async (win) => {
+      for (const [fn, ms] of win.timers.splice(0)) {
+        assert(ms > 0 && ms <= 400, "样式表一直载不完也要打开");
+        fn();
+        await tick();
+      }
+    };
+    const reopen = (c) => onReopen("bar", c.repeat(24), { width: 360, height: 300 });
+    reopen("V");
+    reopen("V");
+    assert.equal(opened.length, 3);
+    await expire(opened[2]);
+    assert.equal(shows(), 2, "中间要是收起过，第二次会又弹出来");
+    // 点击刚销毁旧窗口，之前那次 set 的回执才到（没有口令）：不报错，等 reopen 来换
+    opened[2].closed = true;
+    held = true;
+    await api.set({ icon: PNG, popover: { width: 360, height: 300 } });
+    held = false;
+    // 等的时候又换了一个：前一个不再叫打开
+    reopen("W");
+    reopen("X");
+    assert.equal(opened.length, 5);
+    await expire(opened[3]);
+    assert.equal(shows(), 2);
+    await expire(opened[4]);
+    assert.equal(shows(), 3);
+    // 等的时候扩展关了它：不再弹出来
+    reopen("Y");
+    await api.usePopover().close();
+    await expire(opened[5]);
+    assert.equal(shows(), 3, "已经要求关掉的不再打开");
+    // 停用的样式表不会载入，也没有 load 事件：不等它
+    for (const n of main.head.children) if (n.nodeName === "LINK") n.setAttribute("disabled", "");
+    reopen("Z");
+    await tick();
+    await frame(opened[6]);
+    await frame(opened[6]);
+    assert.equal(shows(), 4);
+    onReopen("nope", T2, { width: 360, height: 300 });
+    assert.equal(opened.length, 7, "不认识的扩展不理");
+
     await api.set({ icon: PNG });
-    assert(mo.dead, "不要小窗了：停止同步样式（窗口由主进程销毁）");
+    assert(observers.at(-1).dead, "不要小窗了：停止同步样式（窗口由主进程销毁）");
     assert.equal(api.Popover({ children: "内容" }), null);
 
     // set 的回执回来之前又 clear 了：不能再开小窗
     const late = api.set({ icon: PNG, popover: { width: 360, height: 400 } });
     await api.clear();
     await late;
-    assert.equal(opened.length, 1, "被 clear 取代的 set 不开小窗");
+    assert.equal(opened.length, 7, "被 clear 取代的 set 不开小窗");
     assert.deepEqual(calls.at(-1), ["clear", "bar"]);
 
     await api.set({ icon: PNG, popover: { width: 360, height: 400 } });
-    assert.equal(opened.length, 2);
+    assert.equal(opened.length, 8);
     for (const fn of life.disposers.splice(0).reverse()) fn();
     assert(observers.at(-1).dead && api.Popover({ children: "内容" }) === null, "停用时停止同步样式、不再画");
     assert.deepEqual(calls.at(-1), ["clear", "bar"], "停用时让主进程去掉图标和小窗");
