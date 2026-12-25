@@ -40,7 +40,7 @@
 | 桌宠 [`t3x-desk-pets`](https://github.com/ZiHao256/t3x-desk-pets) | 输入框上沿站着当前 agent 的宠物，跟着会话状态动；子代理各派一只到旁边干活；还能让 agent 照描述生成新宠物 |
 | Antigravity 官方额度 [`t3x-agy-usage`](https://github.com/ZiHao256/t3x-agy-usage) | 用官方 CLI 的 `/usage` 读 Antigravity 额度，不发消息、不耗 token。T3 0.1.13 自己不读这项额度；0.1.14 起 T3 也用 `agy usage` 读，可在它的设置里交回 T3 |
 | 菜单栏会话 [`t3x-menubar`](https://github.com/ZiHao256/t3x-menubar) | 菜单栏（Windows 上是任务栏通知区域）上的会话面板：图标显示最急的状态，有会话等你批准或回答时旁边出现胶囊；点开列出各环境的会话，悬停看最后回复，点一下打开；还能看额度、费用和 Token |
-| Telegram bot [`t3x-telegram-bot`](https://github.com/ZiHao256/t3x-telegram-bot) | 常驻的 T3 助手：派出任务、批准操作、接收结果，在 T3 里或从手机上的 Telegram、Discord 使用；支持定时任务、GitHub 通知、群聊、Gmail 与日历、多个 Bot 协作 |
+| t3x-bot [`t3x-bot`](https://github.com/ZiHao256/t3x-bot) | 常驻的 T3 助手：派出任务、批准操作、接收结果，在 T3 里或从手机上的 Telegram、Discord 使用；支持定时任务、GitHub 通知、群聊、Gmail 与日历、多个 Bot 协作 |
 
 ![“浏览”：GitHub 上带 t3code-extension 话题的社区扩展](docs/browse.png)
 
