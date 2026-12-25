@@ -26,7 +26,7 @@ my-ext/
 }
 ```
 
-`apiVersion`：用到 `host.tray` 的 `status`、`icon: { onDark, onLight }` 或 `host.tray.features` 写 `9`；用到 `host.t3` 或 `host.system` 写 `8`；用到 `host.tray`、`host.agent.replies` 或 `host.agent.useUsage` 写 `7`；用到 `host.server` 或后台的 `t3x.handle` / `t3x.lang` 写 `6`；用到 `host.agent` 或 `host.outputs` 写 `5`；带后台脚本（`entries.server`）写 `4`；用到 `host.dom` 或 `host.confirm()` 写 `3`；用到设置面板的 `Input` / `Select` 系列、`host.openSettings()` 或 `host.contextMenu()` 写 `2`；只用其余接口写 `1`。宿主会拒绝安装 apiVersion 比自己新的扩展。
+`apiVersion`：用到 `chat.overlay`、`composer.effort` 以外的界面位置，或者 `host.pages` / `panels` / `commands` / `menus` / `codeBlocks` / `sidebar` / `ui` / `toast` / `composer` / `openThread`、`host.server.on` / `watch`、`t3x.emit` 写 `10`；用到 `host.tray` 的 `status`、`icon: { onDark, onLight }` 或 `host.tray.features` 写 `9`；用到 `host.t3` 或 `host.system` 写 `8`；用到 `host.tray`、`host.agent.replies` 或 `host.agent.useUsage` 写 `7`；用到 `host.server` 或后台的 `t3x.handle` / `t3x.lang` 写 `6`；用到 `host.agent` 或 `host.outputs` 写 `5`；带后台脚本（`entries.server`）写 `4`；用到 `host.dom` 或 `host.confirm()` 写 `3`；用到设置面板的 `Input` / `Select` 系列、`host.openSettings()` 或 `host.contextMenu()` 写 `2`；只用其余接口写 `1`。宿主会拒绝安装 apiVersion 比自己新的扩展。
 
 `repository` 可选：扩展的 GitHub 仓库，卡片上的“详情”链接到这里。
 
@@ -40,6 +40,7 @@ my-ext/
 |---|---|
 | `host.React`、`host.h` | T3 自己的 React 和 `createElement` |
 | `host.register(slot, Component)` | 挂到挂载点，返回取消函数 |
+| `host.pages`、`host.panels`、`host.commands`、`host.menus`、`host.codeBlocks`、`host.ui`、`host.toast`、`host.composer`、`host.openThread` | 整页、右侧面板、命令和快捷键、右键菜单、代码块、T3 原生组件、提示、输入框、跳转（apiVersion 10），见[界面接口](ui.md) |
 | `host.settings(Component)` | 扩展设置面板；props 里的 `ui` 是 T3 原生的 `Section` / `Row` / `Switch` / `Button` / `Input` / `Select` / `SelectTrigger` / `SelectValue` / `SelectPopup` / `SelectItem` |
 | `host.storage.get/set/subscribe/use(key, fallback)` | 扩展自己的持久化存储（IndexedDB），`use` 是 React hook。扩展停用后（包括重载、升级、卸载时还没回来的异步操作）`set` 会被拒绝 |
 | `host.files.list/text/url(path)` | 扩展包里的文件；`url` 给素材的 data URL |
@@ -59,11 +60,11 @@ my-ext/
 | `host.t(中文, 英文)` | 按当前界面语言二选一；在渲染时调用，组件里先调一次 `host.useLang()` |
 | `host.onDispose(fn)` | 停用时调用 |
 
-挂载点：
+挂载点（侧栏、标题栏、输入框、消息、时间线等 10 个位置见[界面接口](ui.md)，apiVersion 10）：
 
 | slot | 方式 | 组件收到的 props |
 |---|---|---|
-| `chat.overlay` | 所有扩展都渲染 | `threadKey`、`awaiting`（`"approval"`/`"input"`/`null`）、`working`、`error`、`runStatus`、`providerInstanceId`、`driver`、`providers`、`model`、`subagents`、`context`（上下文用量：`usedTokens`、`maxTokens`、`usedPercentage`、`autoCompactThreshold`，没有时为 `null`）、`compacting`（正在压缩历史）、`embedded`（side chat 里为真）。弹出到单独窗口的会话（T3 0.1.16 起）不挂这个位置，扩展只跟主窗口的会话视图 |
+| `chat.overlay` | 所有扩展都渲染 | `threadKey`、`threadId`（宿主 0.15.0 起）、`awaiting`（`"approval"`/`"input"`/`null`）、`working`、`error`、`runStatus`、`providerInstanceId`、`driver`、`providers`、`model`、`subagents`、`context`（上下文用量：`usedTokens`、`maxTokens`、`usedPercentage`、`autoCompactThreshold`，没有时为 `null`）、`compacting`（正在压缩历史）、`embedded`（side chat 里为真）。弹出到单独窗口的会话（T3 0.1.16 起）不挂这个位置，扩展只跟主窗口的会话视图 |
 | `composer.effort` | 最后启用的替换原生档位列表 | `label`、`steps[{id,label,description,isDefault}]`、`activeIndex`、`defaultIndex`、`disabled`、`select(index)` |
 
 扩展组件出错只影响它自己：overlay 不渲染，`composer.effort` 退回原生列表，错误显示在扩展那一行。颜色请用 T3 的主题变量（`var(--foreground)`、`var(--muted-foreground)`、`var(--border)` 等），`html.dark` 是暗色模式。
@@ -148,6 +149,7 @@ export function activate(t3x) {
 | `dataDir` | 扩展自己的数据目录（不保证已存在）；卸载扩展时整个删掉，停用和升级时保留 |
 | `log(...args)` | 写进 T3 后台日志 |
 | `lang()` | 当前界面语言，`"zh"` 或 `"en"`（同 `host.lang()`），切换后下一次调用就是新值 |
+| `emit(event, data)` | 推一个事件给窗口里的 `host.server.on(event, fn)`（apiVersion 10），见[界面接口](ui.md#后台推消息给界面) |
 | `handle(name, fn)` | 处理窗口里 `host.server.call(name, data)`：`fn(data)` 的返回值（可以是 Promise）就是调用结果，抛错时窗口那边收到同样的说明。返回取消函数，停用时自动撤掉 |
 | `usage.registerSource({ driver, read })` | 接手某个 provider 的额度读取，目前只支持 `antigravity`。T3 0.1.14 起自己也用官方 CLI 的 `agy usage` 读（CLI 要 1.5.22 以上，0.1.15 起优先用 PATH 里的 `agy`）；0.1.15 起用户没允许 T3 读额度时，T3 不读，也不会调用登记的 `read(ctx)`（扩展自己另外去读的不受这个限制）；有扩展接手时，用 Google 登录（`authMethod` 是 `oauth-*`）、登录文件 `antigravity-acp/antigravity-oauth-token` 在的实例交给扩展读，其他实例照 T3 自己读（0.1.17 的 T3 只认登录文件：把它复制到临时目录里跑 CLI，不读钥匙串，没有登录文件的实例显示需要登录；T3 改用 unified 登录的实例，即有 `antigravity-oauth-token-unified-session` 且没把 `AGY_UNIFIED_LOGIN` 设成别的值，也由 T3 读）。交给扩展读时宿主照 T3 的做法先删掉 0.1.16 留在 `usage-home` 里的登录副本，读完核对登录文件，变了（换了账号，或者扩展跑的 CLI 刷新了 token）丢掉结果重读一次。`read(ctx)` 的结果显示在 T3 原生的额度面板里；什么时候读、出错后面板怎么显示、额度用完挡哪些模型都照 T3 原样，其中挡哪些模型由 T3 按窗口 `id` 判断，所以 `id` 要和 T3 自己读到的窗口用同一套（比如 `gemini-weekly`、`3p-5h`）。扩展启用、停用、升级，或者调用返回的撤销函数交回 T3 时，T3 作废正在进行的读取、马上重读；读到一半来源换了的结果作废，按现在的来源再读。新结果出来之前面板保留上一次的额度，新来源读取失败时也照 T3 的规则保留。启用的后台扩展没加载起来不算接手（原因显示在扩展卡片上），由 T3 自己读。`ctx`：`instanceId`、`profileDirectory`（T3 给这个实例的配置目录）、`authMethod`、`executablePath`（T3 解析出的 CLI 路径，没找到时是 `undefined`）、`environment`。返回 `{ windows: [{ id, label, kind: "session"/"weekly"/"monthly"/"other", usedPercent, resetsAt?, windowDurationMins? }] }`，出错就抛（消息显示在面板里），60 秒没结果算失败。超时只是不再等：扩展的 `read` 停不下来，可能还在跑，下一次读取会和它同时进行，扩展要自己处理并发。同一个 provider 只能由一个扩展接手 |
 

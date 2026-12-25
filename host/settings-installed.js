@@ -392,7 +392,7 @@ function ExtensionSettingsView({ ui, rec, onBack }) {
       h(
         Guard,
         { rec, fallback: h("p", { className: "t3x-error" }, L("设置面板出错", "The settings panel encountered an error")) },
-        h(rec.settings, { ui }),
+        h(rec.settings, { ui: settingsUi(ui) }),
       ),
     ),
   );

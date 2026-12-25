@@ -62,10 +62,129 @@ if (serverBridge) subscribeLang(queueServerSync); // 切语言时告诉后台
 /** apiVersion 6：host.server.call(name, data) 调用扩展自己的后台用 t3x.handle 登记的函数；没有后台入口的扩展没有这个接口。 */
 function serverApi(rec, life) {
   if (!hasServer(rec)) return undefined;
-  return Object.freeze({
-    async call(name, data) {
-      if (!life.alive) throw new Error(L("扩展已停用", "The extension is disabled"));
+  const listeners = new Map(); // 事件名 -> Set<{ fn, onMissed }>
+  let listening = false;
+  let round = 0; // 没人听了就换一轮：还挂在后台的那次不再算数，不会把停听期间的事件给后来的人
+  let joined = null; // 正在接上事件：call() 等它，先 on 再 call 取完整状态时，中间的变化不会漏
+  // 有人听才去取：一次取不到新的就由后台挂着（最多 25 秒），所以平时几乎没有开销
+  async function listenEvents() {
+    if (listening) return;
+    listening = true;
+    const mine = round;
+    let cursor = null;
+    let late = false; // 第一次就没接上：接上之前的变化都没收到
+    let wait = 1000;
+    let settle;
+    joined = new Promise((resolve) => (settle = resolve));
+    const tell = (what, run) => {
+      try {
+        run();
+      } catch (error) {
+        console.error(TAG, rec.manifest.id, what, error);
+      }
+    };
+    while (life.alive && mine === round) {
+      try {
+        const next = await serverBridge.call(rec.manifest.id, "@events", cursor);
+        if (!life.alive || mine !== round) break;
+        const missed = next.missed || (!cursor && late);
+        cursor = next.cursor;
+        wait = 1000;
+        settle();
+        if (missed) for (const l of [...listeners.values()].flatMap((set) => [...set])) if (l.onMissed) tell("onMissed", l.onMissed);
+        for (const { event, data } of next.events) for (const l of [...(listeners.get(event) ?? [])]) tell(event, () => l.fn(data));
+      } catch {
+        late = !cursor;
+        settle(); // 后台没起来时 call() 自己会报错，不用一直等
+        // 后台在重启或重载：过一会儿再接上，逐次放慢，最多 15 秒
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        wait = Math.min(wait * 2, 15_000);
+      }
+    }
+    if (mine === round) listening = false;
+    settle();
+  }
+  const api = {
+    /**
+     * apiVersion 10：听后台用 t3x.emit(event, data) 推来的事件；返回取消函数。先 on 再 call 取完整状态，中间的变化不会漏。
+     * onMissed：后台重启过、积压太多丢了一些时调用，这时应重新取一次完整状态。
+     */
+    on(event, fn, { onMissed } = {}) {
+      needUiApi(rec, "host.server.on");
+      if (!life.alive) return () => {};
       if (!serverBridge?.call) throw new Error(L("后台代码只能在 T3 Code Extensions 桌面版里运行", "Background code runs only in the T3 Code Extensions desktop app."));
+      if (!listeners.has(event)) listeners.set(event, new Set());
+      const listener = { fn, onMissed };
+      listeners.get(event).add(listener);
+      const off = () => {
+        const set = listeners.get(event);
+        set?.delete(listener);
+        if (set?.size === 0) listeners.delete(event);
+        if (listening && !listeners.size) round++, (listening = false);
+        forget(life, off);
+      };
+      life.disposers.push(off);
+      listenEvents();
+      return off;
+    },
+    /**
+     * apiVersion 10：一直拿着最新的一份：先 call(name, data) 取一次交给 fn，之后每次收到 event 都重新取。返回取消函数。
+     * 同时只取一份，取的时候又变了就取完再取，所以旧的不会盖掉新的；取不到（后台在重启）就过 3 秒再试。
+     */
+    watch(name, event, fn, data) {
+      let stopped = false;
+      let loading = false;
+      let again = false;
+      let failed = false;
+      let timer;
+      const load = async () => {
+        if (loading) return void (again = true);
+        clearTimeout(timer);
+        loading = true;
+        do {
+          again = false;
+          let next;
+          try {
+            await joined;
+            if (stopped) return;
+            next = await api.call(name, data);
+            if (stopped) return;
+            failed = false;
+          } catch (error) {
+            if (stopped) return;
+            if (!failed) console.error(TAG, rec.manifest.id, name, error); // 一直取不到时只记一次
+            failed = true;
+            continue;
+          }
+          try {
+            await fn(next);
+          } catch (error) {
+            console.error(TAG, rec.manifest.id, name, error); // fn 自己出错，重新取也没用
+          }
+        } while (again);
+        loading = false;
+        if (failed) timer = setTimeout(load, 3000);
+      };
+      const off = api.on(event, load, { onMissed: load });
+      const stop = () => {
+        stopped = true;
+        clearTimeout(timer);
+        off();
+        forget(life, stop);
+      };
+      if (!life.alive) return stop;
+      life.disposers.push(stop);
+      load();
+      return stop;
+    },
+    async call(name, data) {
+      const check = () => {
+        if (!life.alive) throw new Error(L("扩展已停用", "The extension is disabled"));
+      };
+      check();
+      if (!serverBridge?.call) throw new Error(L("后台代码只能在 T3 Code Extensions 桌面版里运行", "Background code runs only in the T3 Code Extensions desktop app."));
+      await joined;
+      check(); // 等的时候可能停用了
       try {
         return await serverBridge.call(rec.manifest.id, name, data);
       } catch (error) {
@@ -73,7 +192,8 @@ function serverApi(rec, life) {
         throw new Error(String(error?.message ?? error).replace(/^Error invoking remote method '[^']*': (?:Error: )?(?:t3x: )?/, ""));
       }
     },
-  });
+  };
+  return Object.freeze(api);
 }
 
 /** T3 后台发现目录变化后才加载，过一会儿再读几次状态。设置页打开时也调用。 */

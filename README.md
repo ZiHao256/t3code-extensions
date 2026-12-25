@@ -31,7 +31,7 @@
 
 ## 扩展一览
 
-宿主本身不带扩展。作者维护的五个扩展各在自己的仓库里，装好宿主后到 设置 → 扩展 →“浏览”里安装，或把仓库地址粘贴到那里的链接框：
+宿主本身不带扩展。作者维护的六个扩展各在自己的仓库里，装好宿主后到 设置 → 扩展 →“浏览”里安装，或把仓库地址粘贴到那里的链接框：
 
 | 扩展 | 作用 |
 |---|---|
@@ -40,6 +40,7 @@
 | 桌宠 [`t3x-desk-pets`](https://github.com/ZiHao256/t3x-desk-pets) | 输入框上沿站着当前 agent 的宠物，跟着会话状态动；子代理各派一只到旁边干活；还能让 agent 照描述生成新宠物 |
 | Antigravity 官方额度 [`t3x-agy-usage`](https://github.com/ZiHao256/t3x-agy-usage) | 用官方 CLI 的 `/usage` 读 Antigravity 额度，不发消息、不耗 token。T3 0.1.13 自己不读这项额度；0.1.14 起 T3 也用 `agy usage` 读，可在它的设置里交回 T3 |
 | 菜单栏会话 [`t3x-menubar`](https://github.com/ZiHao256/t3x-menubar) | 菜单栏（Windows 上是任务栏通知区域）上的会话面板：图标显示最急的状态，有会话等你批准或回答时旁边出现胶囊；点开列出各环境的会话，悬停看最后回复，点一下打开；还能看额度、费用和 Token |
+| Telegram bot [`t3x-telegram-bot`](https://github.com/ZiHao256/t3x-telegram-bot) | 常驻的 T3 助手：派出任务、批准操作、接收结果，在 T3 里或从手机上的 Telegram、Discord 使用；支持定时任务、GitHub 通知、群聊、Gmail 与日历、多个 Bot 协作 |
 
 ![“浏览”：GitHub 上带 t3code-extension 话题的社区扩展](docs/browse.png)
 
@@ -87,6 +88,7 @@ Linux（x64、arm64）上命令也一样，没装官方 deb 时把官方 `.deb` 
 - **[安装与更新](docs/install.md)**：让 agent 安装的提示词、安装过程、在 app 里更新、卸载、从旧版或 T3 Code Enhancer 切换
 - **[使用说明](docs/usage.md)**：设置 → 扩展 页的作用域、已安装、浏览、本地扩展和刷新
 - **[写扩展](docs/writing-extensions.md)**：`plugin.json`、`host` 接口、挂载点、让 agent 干活、后台扩展、菜单栏图标、读 T3 内部数据、通知和剪贴板
+- **[界面接口](docs/ui.md)**：侧栏、标题栏、输入框、消息、面板、整页、命令、菜单、T3 原生组件（apiVersion 10），附示例和类型定义
 - **[发布扩展与第三方市场](docs/publishing.md)**：发到自己的 GitHub 仓库、检查更新的规则、注册表格式
 - **[原理与限制](docs/architecture.md)**：补丁打在哪里、签名方式、和官方版的关系
 - **[资源占用](docs/performance.md)**：和官方版对比的 CPU、内存实测

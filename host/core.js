@@ -103,8 +103,8 @@ function subscribeHost(fn) {
 const chatWatchers = new Set();
 let chatCtxKey = "";
 function bumpChat() {
-  const key = `${lastChat?.environmentId}|${lastChat?.projectId}`;
-  if (key === chatCtxKey) return; // 只在会话换了项目或环境时通知
+  const key = `${lastChat?.environmentId}|${lastChat?.projectId}|${lastChat?.threadId}`;
+  if (key === chatCtxKey) return; // 只在换了会话、项目或环境时通知
   chatCtxKey = key;
   for (const fn of chatWatchers) fn();
 }
@@ -117,10 +117,18 @@ function useHostVersion() {
   return React.useSyncExternalStore(subscribeHost, () => hostVersion);
 }
 
+// 挂在每条消息、每个会话行上的组件都要跟着切语言：共用一个 observer，别每行建一个
+const langWatchers = new Set();
+let langObserver = null;
 function subscribeLang(fn) {
-  const mo = new MutationObserver(() => fn());
-  mo.observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
-  return () => mo.disconnect();
+  langWatchers.add(fn);
+  if (!langObserver) {
+    langObserver = new MutationObserver(() => {
+      for (const f of [...langWatchers]) f();
+    });
+    langObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+  }
+  return () => langWatchers.delete(fn);
 }
 /** 组件里调用一次：切语言时重新渲染（T3 的组件有缓存，不一定会带着我们一起重绘）。 */
 const useLang = () => React.useSyncExternalStore(subscribeLang, () => (isZh() ? "zh" : "en"));
@@ -271,6 +279,30 @@ function subscribeSettingsRequest(fn) {
   return () => settingsRequestListeners.delete(fn);
 }
 
+/** 登记一项（挂载点、整页、命令……）：按 order 排，同 order 先来先排；停用时宿主自动取消。返回取消函数。 */
+/** 扩展自己取消了的，不用再留着等停用时取消：反复登记、取消的扩展会越积越多。 */
+function forget(life, off) {
+  const i = life.disposers.indexOf(off);
+  if (i >= 0) life.disposers.splice(i, 1);
+}
+
+function addEntry(list, rec, life, item) {
+  if (!life.alive) return () => {};
+  const entry = { order: 0, ...item, rec, key: ++regSeq };
+  const after = list.findIndex((e) => e.order > entry.order);
+  list.splice(after < 0 ? list.length : after, 0, entry);
+  const off = () => {
+    forget(life, off);
+    if (!list.includes(entry)) return;
+    list.splice(list.indexOf(entry), 1);
+    entry.gone = true; // 已经画出来的菜单、命令面板里可能还有它，执行前要看
+    bump();
+  };
+  life.disposers.push(off);
+  bump();
+  return off;
+}
+
 // life 是这一次启用的生命周期：停用后 alive=false，扩展晚到的异步回调再注册什么都不生效。
 function makeApi(rec, life) {
   const id = rec.manifest.id;
@@ -289,20 +321,13 @@ function makeApi(rec, life) {
     manifest: structuredClone(rec.manifest), // 副本：宿主按 rec.manifest 授权、存盘，扩展改不到
     React,
     h: React.createElement,
-    register(slot, Component) {
-      if (!SLOTS[slot]) throw new Error(L(`未知挂载点：${slot}`, `Unknown extension slot: ${slot}`));
-      if (!life.alive) return noop;
-      const entry = { rec, Component, key: ++regSeq };
-      slotEntries[slot].push(entry);
-      const off = () => {
-        const list = slotEntries[slot];
-        if (list.includes(entry)) list.splice(list.indexOf(entry), 1);
-        bump();
-      };
-      life.disposers.push(off);
-      bump();
-      return off;
+    /** order：同一个位置有几个扩展时，小的在前，默认 0（apiVersion 10）。 */
+    register(slot, Component, { order = 0 } = {}) {
+      if (!Object.hasOwn(SLOTS, slot)) throw new Error(L(`未知挂载点：${slot}`, `Unknown extension slot: ${slot}`));
+      if (!FIRST_SLOTS.includes(slot)) needUiApi(rec, slot);
+      return addEntry(slotEntries[slot], rec, life, { Component, order });
     },
+    ...uiApi(rec, life),
     settings(Component) {
       if (!life.alive) return;
       rec.settings = Component;
@@ -410,17 +435,20 @@ class Guard extends React.Component {
 }
 
 // 挂载点 chat.overlay：T3 的聊天视图每次渲染都把会话状态传进来。
-function ChatOverlay({ state }) {
+function ChatOverlay({ state, composer }) {
   useHostVersion();
   useLang();
   const driver = state.providers?.find?.((p) => p.instanceId === state.providerInstanceId)?.driver ?? null;
   const full = Object.freeze({ ...state, driver }); // chat.last() 把它交给扩展：环境 ID 决定 agent 发到哪，不能被改
+  React.useEffect(() => trackComposer(full, composer));
   React.useEffect(() => {
     if (!state.embedded) {
       lastChat = full;
+      setActiveChat(full);
       bumpChat();
     }
   });
+  React.useEffect(() => () => state.embedded || setActiveChat(null), []); // 离开聊天页
   return slotEntries["chat.overlay"].filter((e) => enabledAt(e.rec, full)).map((e) =>
     React.createElement(Guard, { key: e.key, rec: e.rec, fallback: null }, React.createElement(e.Component, full)),
   );

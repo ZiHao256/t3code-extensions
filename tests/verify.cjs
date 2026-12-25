@@ -26,8 +26,8 @@ test("plugin.json 校验", () => {
   const ok = { id: "demo", apiVersion: 1, name: "Demo", version: "1.0.0", entries: { web: "web.js" } };
   assert.deepEqual(pure.t3xCheckManifest(ok, { "web.js": "" }).web, ["web.js"]);
   assert.throws(() => pure.t3xCheckManifest({ ...ok, id: "Bad Id" }), /id/);
-  for (const apiVersion of [0, 10, 2.5, "2"]) assert.throws(() => pure.t3xCheckManifest({ ...ok, apiVersion }), /apiVersion/, String(apiVersion));
-  for (const apiVersion of [2, 3, 4, 5, 6, 7, 8, 9]) pure.t3xCheckManifest({ ...ok, apiVersion }, { "web.js": "" }); // 2 加了 Input / Select、openSettings、contextMenu；3 加了 dom、confirm；4 加了后台扩展；5 加了 agent、outputs；6 加了 server.call、t3x.handle / lang；7 加了 tray、agent.replies；8 加了 t3、system；9 加了 tray 的 status、按平台画图标
+  for (const apiVersion of [0, 11, 2.5, "2"]) assert.throws(() => pure.t3xCheckManifest({ ...ok, apiVersion }), /apiVersion/, String(apiVersion));
+  for (const apiVersion of [2, 3, 4, 5, 6, 7, 8, 9, 10]) pure.t3xCheckManifest({ ...ok, apiVersion }, { "web.js": "" }); // 2 加了 Input / Select、openSettings、contextMenu；3 加了 dom、confirm；4 加了后台扩展；5 加了 agent、outputs；6 加了 server.call、t3x.handle / lang；7 加了 tray、agent.replies；8 加了 t3、system；9 加了 tray 的 status、按平台画图标；10 加了界面位置、整页等（ui-tests.cjs）
   // agent 权限只有 apiVersion 5 起的宿主认识：旧版本声明了也拒绝，免得旧宿主装上后没有 host.agent
   assert.throws(() => pure.t3xCheckManifest({ ...ok, apiVersion: 4, permissions: ["ui", "agent"] }, { "web.js": "" }), /apiVersion 5/);
   pure.t3xCheckManifest({ ...ok, apiVersion: 5, permissions: ["ui", "agent"] }, { "web.js": "" });
@@ -297,7 +297,7 @@ if (officialVersion === T3_VERSION) {
       // 聊天补丁：working / awaiting 和 T3 传给原生时间线的是同一个东西（变量名写错时语法照样通过，扩展会拿到别的值）
       const { chatPatch } = require("../lib/patch.cjs");
       const chatSrc = before.read(findOne(before, chatPatch.targetRegex, chatPatch.label)).toString("utf8");
-      const state = /t3xHost\.ChatOverlay,\{state:\{(.*?)\}\}\)/.exec(chatPatch.apply(chatSrc))[1];
+      const state = /t3xHost\.ChatOverlay,\{state:\{(.*?)\},composer:/.exec(chatPatch.apply(chatSrc))[1];
       const field = (k) => new RegExp(`(?:^|,)${k}:(.*?)(?=,[a-zA-Z]+:|$)`).exec(state)?.[1];
       assert.equal(field("working"), /isWorking:([\w$]+),runlessWorkActive:/.exec(chatSrc)?.[1], "working 要和原生时间线的 isWorking 是同一个变量");
       assert.equal(field("awaiting"), /awaitingUser:(.*?),awaitingRequestId:/.exec(chatSrc)?.[1], "awaiting 要照抄原生时间线的 awaitingUser");
@@ -311,6 +311,11 @@ if (officialVersion === T3_VERSION) {
       assert(new RegExp(`,${escRe(CHAT_POPOUT)}=!${escRe(embedded)}&&[\\w$]+!==window,`).test(chatSrc), "CHAT_POPOUT 要是“这是弹窗里的那份聊天视图”的标记");
       assert(chatPatch.apply(chatSrc).includes(`${CHAT_POPOUT}?null:(0,$.jsx)(t3xHost.ChatOverlay,`), "弹窗里不挂 ChatOverlay");
       const ref = /threadRef:([\w$]+),cwd:/.exec(CHAT_VIEW_RETURN)?.[1];
+      assert.equal(field("threadId"), `${ref}?.threadId??null`, "threadId 要取聊天视图的会话引用");
+      // host.composer：四个名字要是 T3 自己撤回一轮后把文字放回输入框时用的那几个
+      const composer = /composer:\{handle:([\w$]+),prompt:([\w$]+),target:([\w$]+),setPrompt:([\w$]+)\}/.exec(chatPatch.apply(chatSrc));
+      assert(composer && chatSrc.includes(`promptRef:${composer[2]},composerRef:${composer[1]},composerDraftTarget:${composer[3]},setThreadError:`), "输入框的 ref、文字和草稿归属变了");
+      assert(chatSrc.includes(`composerDraftTarget:${composer[3]},setComposerDraftPrompt:${composer[4]},promptRef:${composer[2]},`), "草稿的 setPrompt 变了");
       assert.equal(field("environmentId"), `${ref}?.environmentId??null`, "environmentId 要取聊天视图的会话引用");
       const key = new RegExp(`([\\w$]+)=${escRe(ref)}\\?[\\w$]+\\(${escRe(ref)}\\):null,[\\w$]+\\[\\d+\\]=${escRe(ref)},[\\w$]+\\[\\d+\\]=\\1\\);let ([\\w$]+)=\\1,`).exec(chatSrc)?.[2];
       assert.equal(field("threadKey"), key, "threadKey 要是由会话引用算出的 key");
@@ -383,7 +388,7 @@ if (officialVersion === T3_VERSION) {
       assert(patchedServer.includes(AGY_MARKER) && patchedServer.includes("probeUsage:t3xUsageProbe,") && patchedServer.includes(`return yield*${D.usage}.probe;`), "额度补丁没有打上");
       assert(patchedServer.includes("GN=U(`makeAntigravityUsageProbe`)") && patchedServer.includes(`clearUsage:${D.usage}.clear,`), "T3 自己的读取不该被去掉");
       // 宿主运行时绑定的 React / jsx / 档位选项函数，要是这个模块顶层真有的名字（未声明的名字到启动时才报 ReferenceError）
-      const bind = /\}\)\(\{React:([\w$]+),jsx:([\w$]+),choices:([\w$]+),agent:\{commands:([\w$]+),useCommand:([\w$]+),useThreads:([\w$]+),useProjects:([\w$]+)\},portal:([\w$]+)\.createPortal,atoms:\{registry:([\w$]+),server:([\w$]+),t3:\{([^}]*)\}\},version:"[\d.]+"\}/.exec(runtime());
+      const bind = /\}\)\(\{React:([\w$]+),jsx:([\w$]+),choices:([\w$]+),agent:\{commands:([\w$]+),useCommand:([\w$]+),useThreads:([\w$]+),useProjects:([\w$]+)\},portal:([\w$]+)\.createPortal,ui:\{[^}]*\},banner:\{Attachment:f3\.Attachment,Item:jC\},panels:ih,panelThread:c2,threadShell:Eh,atoms:\{registry:([\w$]+),server:([\w$]+),t3:\{([^}]*)\}\},version:"[\d.]+"\}/.exec(runtime());
       assert(bind, "找不到宿主运行时的 bind");
       const t3Atoms = Object.fromEntries(bind[11].split(",").map((kv) => kv.split(":")));
       for (const name of [...bind.slice(1, 11), ...Object.values(t3Atoms)]) {
@@ -811,6 +816,7 @@ require("./internals-tests.cjs")(test);
 require("./win-tests.cjs")(test);
 require("./linux-tests.cjs")(test);
 require("./github-tests.cjs")(test);
+require("./ui-tests.cjs")(test, officialVersion === T3_VERSION ? (file) => readAsar(asarFile).read(file).toString("utf8") : null);
 require("./remote-update-tests.cjs")(test, officialVersion === T3_VERSION ? readAsar(asarFile).read("apps/desktop/dist-electron/main.cjs").toString("utf8") : null);
 
 // 某个测试的 Promise 永远不结束时事件循环会排空，进程照样以 0 退出：没跑完就算失败

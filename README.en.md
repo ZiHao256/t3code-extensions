@@ -31,7 +31,7 @@ Once installed, T3 Code's settings get an "Extensions" page where you install ex
 
 ## Extensions
 
-The host ships without extensions. The five extensions the author maintains each live in their own repository. Once the host is installed, install them in Settings → Extensions → Browse, or paste the repository URL into the link field there:
+The host ships without extensions. The six extensions the author maintains each live in their own repository. Once the host is installed, install them in Settings → Extensions → Browse, or paste the repository URL into the link field there:
 
 | Extension | What it does |
 |---|---|
@@ -40,6 +40,7 @@ The host ships without extensions. The five extensions the author maintains each
 | Desk pets [`t3x-desk-pets`](https://github.com/ZiHao256/t3x-desk-pets) | A pet for the current agent stands on the composer and reacts to the thread state; each subagent sends its own pet to work alongside; agents can generate new pets from a description |
 | Antigravity usage via CLI [`t3x-agy-usage`](https://github.com/ZiHao256/t3x-agy-usage) | Reads Antigravity limits with the official CLI's `/usage`, without sending messages or spending tokens. T3 0.1.13 doesn't read these limits itself; from 0.1.14, T3 reads them with `agy usage` too, and the extension's settings can hand reading back to T3 |
 | Menu bar threads [`t3x-menubar`](https://github.com/ZiHao256/t3x-menubar) | A threads panel in the menu bar (the notification area on Windows): the icon shows the most urgent status, with a capsule when threads wait for your approval or answer. Click to list threads from every environment, hover for the last reply, click to open. Also shows limits, cost and tokens |
+| Telegram bot [`t3x-telegram-bot`](https://github.com/ZiHao256/t3x-telegram-bot) | An always-on T3 assistant: hand out tasks, approve actions and get results, in T3 or from Telegram or Discord on your phone; scheduled tasks, GitHub notifications, group chats, Gmail and Calendar, and several bots working together. Its interface is in Chinese |
 
 ![Browse: community extensions on GitHub with the t3code-extension topic](docs/browse.png)
 
@@ -87,6 +88,7 @@ The first time the app reaches your local network (for example, a terminal or an
 - **[Install and update](docs/install.en.md)**: a prompt for installing with an agent, what installation does, updating in the app, uninstalling, switching from older versions or T3 Code Enhancer
 - **[Usage](docs/usage.en.md)**: scopes, Installed, Browse, local extensions and Refresh on the Settings → Extensions page
 - **[Writing extensions](docs/writing-extensions.en.md)**: `plugin.json`, the `host` API, slots, putting agents to work, background extensions, menu bar icons, reading T3 internals, notifications and the clipboard
+- **[UI APIs](docs/ui.en.md)**: sidebar, thread header, composer, messages, panels, pages, commands, menus and T3's native components (apiVersion 10), with an example and type definitions
 - **[Publishing extensions and third-party marketplaces](docs/publishing.en.md)**: publishing from your own GitHub repository, how update checks work, the registry format
 - **[How it works and limitations](docs/architecture.en.md)**: where the patches go, signing, and how it relates to the official app
 - **[Resource usage](docs/performance.en.md)**: measured CPU and memory compared with the official app

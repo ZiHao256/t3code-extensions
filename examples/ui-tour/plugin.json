@@ -1,0 +1,11 @@
+{
+  "id": "ui-tour",
+  "apiVersion": 10,
+  "name": "界面位置导览",
+  "version": "1.0.0",
+  "description": "把每个界面位置和每类接口各用一遍，给扩展作者对照",
+  "author": "ZiHao256",
+  "locales": { "en": { "name": "UI tour", "description": "Uses every UI slot and API once, as a reference for extension authors" } },
+  "permissions": ["ui", "server"],
+  "entries": { "web": "web.js", "server": "server.mjs" }
+}

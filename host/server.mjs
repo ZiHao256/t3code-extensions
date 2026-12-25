@@ -12,6 +12,11 @@ export function t3xCreateServerHost({ dir, log = console, importModule = (href) 
   const CALL_TIMEOUT_MS = 50_000; // 比主进程的 60 秒短：超时说明从这里出，带上调用名
   const CALL_MAX = 256 << 10; // 请求、结果都按 UTF-8 字节算，和 server-main.cjs 一致
   const RESULT_MAX = 4 << 20;
+  const EVENTS_CALL = "@events"; // 窗口来取 t3x.emit 推的事件（background.js 的 listenEvents）；CALL_NAME_RE 不收 @，不会和扩展登记的重名
+  const EVENTS_WAIT_MS = 25_000; // 没有新事件时最多挂这么久，比 CALL_TIMEOUT_MS 短
+  const EVENTS_KEEP = { count: 200, bytes: 8 << 20 }; // 留着给窗口取的，超过就丢最早的
+  const EVENTS_BATCH = 1 << 20; // 一次最多给这么多，剩下的下一次给
+  const EVENT_MAX = 256 << 10;
   const REQUEST_DEADLINE_MS = 10_000; // 连上以后这么久还没收到完整请求就断开
   const sources = new Map(); // driver -> { id, read }
   const loaded = new Map(); // id -> { sha256, version, alive, disposers }
@@ -46,6 +51,7 @@ export function t3xCreateServerHost({ dir, log = console, importModule = (href) 
     if (!mod) return;
     loaded.delete(id);
     mod.alive = false;
+    for (const wake of [...mod.events.waiters]) wake();
     for (const fn of mod.disposers.splice(0).reverse()) {
       try {
         fn();
@@ -75,6 +81,18 @@ export function t3xCreateServerHost({ dir, log = console, importModule = (href) 
         };
         mod.disposers.push(off);
         return off;
+      },
+      /** 推一个事件给窗口里的 host.server.on(event, fn)（apiVersion 10）。没有窗口在听时不排队补发，界面打开时应先取一次完整状态。 */
+      emit(event, data) {
+        if (!mod.alive) return; // 停用时还在路上的回调照样会走到这里；在事件回调里抛错会让整个 T3 后台退出
+        if (typeof event !== "string" || !CALL_NAME_RE.test(event)) throw new Error(`事件名无效：${String(event).slice(0, 80)}`);
+        const text = JSON.stringify(data ?? null);
+        if (Buffer.byteLength(text) > EVENT_MAX) throw new Error(`${event} 的数据超过 256 KB`);
+        const { events } = mod;
+        events.list.push({ seq: ++events.seq, event, data: JSON.parse(text), size: Buffer.byteLength(text) }); // 存副本：调用方之后改了也不影响
+        events.bytes += events.list.at(-1).size;
+        while (events.list.length > EVENTS_KEEP.count || events.bytes > EVENTS_KEEP.bytes) events.bytes -= events.list.shift().size;
+        for (const wake of [...events.waiters]) wake();
       },
       usage: Object.freeze({
         /** 接手某个 provider 的额度读取。read(ctx) 返回 { windows: [{ id, label, kind, usedPercent, resetsAt?, windowDurationMins? }] }，出错就抛。 */
@@ -133,7 +151,7 @@ export function t3xCreateServerHost({ dir, log = console, importModule = (href) 
     for (const [id, e] of wanted) {
       if (loaded.has(id)) continue;
       const file = path.join(dir, e.file);
-      const mod = { sha256: e.sha256, version: typeof e.version === "string" ? e.version : "", alive: true, disposers: [], handlers: new Map() };
+      const mod = { sha256: e.sha256, version: typeof e.version === "string" ? e.version : "", alive: true, disposers: [], handlers: new Map(), events: { epoch: crypto.randomUUID(), seq: 0, list: [], bytes: 0, waiters: new Set() } };
       try {
         const code = await fs.readFile(file);
         if (crypto.createHash("sha256").update(code).digest("hex") !== e.sha256) throw new Error("文件和索引里的 SHA-256 不一致");
@@ -187,6 +205,38 @@ export function t3xCreateServerHost({ dir, log = console, importModule = (href) 
     });
   }
 
+  /**
+   * 窗口取事件：cursor = { epoch, seq } 是它已经收到哪儿。第一次来（没有 cursor）只告诉它现在的位置；
+   * 扩展重新加载过（epoch 变了）就马上从头给。没有新的就等一会儿再答。missed：中间有它没收到、这里也给不出来的。
+   */
+  async function nextEvents(mod, cursor) {
+    const { events } = mod;
+    const at = () => ({ epoch: events.epoch, seq: events.seq });
+    if (!cursor) return { cursor: at(), events: [] };
+    const from = cursor.epoch === events.epoch ? cursor.seq : 0;
+    if (cursor.epoch === events.epoch && events.seq <= from && mod.alive) {
+      await new Promise((resolve) => {
+        const wake = () => {
+          clearTimeout(timer);
+          events.waiters.delete(wake);
+          resolve();
+        };
+        const timer = setTimeout(wake, EVENTS_WAIT_MS);
+        events.waiters.add(wake);
+      });
+    }
+    const missed = cursor.epoch !== events.epoch || (events.list[0]?.seq ?? from + 1) > from + 1;
+    const batch = [];
+    let bytes = 0;
+    for (const { seq, event, data, size } of events.list) {
+      if (seq <= from) continue;
+      if (batch.length && bytes + size > EVENTS_BATCH) break;
+      batch.push({ seq, event, data });
+      bytes += size;
+    }
+    return { cursor: { epoch: events.epoch, seq: batch.at(-1)?.seq ?? events.seq }, events: batch.map(({ event, data }) => ({ event, data })), missed };
+  }
+
   async function answer(line) {
     try {
       const { ext, name, data, gen } = JSON.parse(line);
@@ -194,7 +244,7 @@ export function t3xCreateServerHost({ dir, log = console, importModule = (href) 
       if (typeof gen === "string" && gen !== indexGen) await reload();
       else await chain;
       const mod = loaded.get(ext);
-      const fn = mod?.alive ? mod.handlers.get(name) : undefined;
+      const fn = !mod?.alive ? undefined : name === EVENTS_CALL ? (cursor) => nextEvents(mod, cursor) : mod.handlers.get(name);
       if (!fn) throw new Error(mod?.alive ? `${ext} 没有登记 ${name}` : `后台扩展 ${ext} 没有在运行`);
       const result = await withTimeout(
         Promise.resolve().then(() => fn(data)),

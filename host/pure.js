@@ -11,17 +11,35 @@ const L = (zh, en) => (isZh() ? zh : en);
 // 7：host.tray（macOS 菜单栏图标和菜单，要声明 permissions: ["tray"]）和 host.agent.replies（会话最新回复）。
 // 8：host.t3（直接读 T3 自己的 atom，要声明 permissions: ["t3-internals"]）和 host.system（系统通知、剪贴板、打开链接，要声明 permissions: ["system"]）。
 // 9：host.tray 也支持 Windows（任务栏通知区域），图标由宿主按平台画：icon 可以给 { onDark, onLight }，加了 status（状态点和状态文字）和 host.tray.features。
+// 10：界面位置从 2 处加到 12 处（SLOTS），加了 host.pages / panels / commands / menus / codeBlocks（slots.js）、host.ui（T3 原生组件）、
+//     host.toast、host.composer、host.openThread，后台可以用 t3x.emit 推事件给 host.server.on。
 // 旧 apiVersion 的扩展照常能用；用到新接口的扩展声明新值，旧宿主会拒绝安装，而不是装上后出错。
-const API_VERSION = 9;
+const API_VERSION = 10;
 const SERVER_API_VERSION = 4;
 const AGENT_API_VERSION = 5;
 const TRAY_API_VERSION = 7;
 const T3_API_VERSION = 8;
 const SYSTEM_API_VERSION = 8;
+const UI_API_VERSION = 10;
 const REGISTRY_VERSION = 1; // 注册表格式没变
 const TAG = "[t3x]";
 // add：所有扩展的组件都渲染；replace：最后启用的那个替换原生组件。
-const SLOTS = { "chat.overlay": "add", "composer.effort": "replace" };
+const SLOTS = {
+  "chat.overlay": "add",
+  "composer.effort": "replace",
+  // 以下是 apiVersion 10 加的，都是 add
+  app: "add", // 常驻，不占位置
+  "sidebar.top": "add", // 侧栏顶部，不跟着滚动
+  "sidebar.section": "add", // 会话列表上方，跟着滚动
+  "sidebar.footer": "add", // 侧栏底部的图标行
+  "thread.row": "add", // 侧栏会话行标题后面
+  "chat.header": "add", // 会话标题栏右侧
+  "composer.banner": "add", // 输入框上方
+  "composer.toolbar": "add", // 输入框工具条，发送按钮左边
+  "message.actions": "add", // 每条消息下面的按钮行
+  "timeline.row": "add", // 时间线每一行下面
+};
+const FIRST_SLOTS = ["chat.overlay", "composer.effort"]; // apiVersion 1 就有的
 const ID_RE = /^[a-z0-9][a-z0-9.-]{1,63}$/;
 const PATH_RE = /^(?!\/)(?!.*\.\.)[\w./-]+$/;
 
@@ -101,6 +119,39 @@ function t3xLocalesError(locales) {
     }
   }
   return null;
+}
+
+/** 快捷键写法："mod+shift+b"。mod 在 macOS 上是 ⌘，其他系统是 Ctrl。写错返回 null。 */
+function t3xParseShortcut(spec, mac) {
+  if (typeof spec !== "string") return null;
+  const parts = spec.toLowerCase().split("+").map((s) => s.trim());
+  const key = parts.pop();
+  const mods = new Set(parts);
+  if (!key || mods.size !== parts.length || parts.some((m) => !["mod", "ctrl", "meta", "alt", "shift"].includes(m))) return null;
+  if (!["mod", "ctrl", "meta"].some((m) => mods.has(m)) && !/^f([1-9]|1[0-2])$/.test(key)) return null; // 只有字母、Shift 或 Alt（macOS 用它打特殊字符）会抢走打字
+  const mod = mods.has("mod");
+  return { key, meta: mods.has("meta") || (mod && mac), ctrl: mods.has("ctrl") || (mod && !mac), alt: mods.has("alt"), shift: mods.has("shift") };
+}
+
+/** 键盘事件是不是这个快捷键。按住 Alt / Shift 时 key 会变成别的字符，所以字母和数字也按 code 认。 */
+function t3xMatchShortcut(sc, ev) {
+  if (!sc || ev.metaKey !== sc.meta || ev.ctrlKey !== sc.ctrl || ev.altKey !== sc.alt || ev.shiftKey !== sc.shift) return false;
+  return ev.key?.toLowerCase() === sc.key || ev.code === `Key${sc.key.toUpperCase()}` || ev.code === `Digit${sc.key}`;
+}
+
+/** 给人看的快捷键：macOS 写成 ⇧⌘B，其他系统写成 Ctrl+Shift+B。 */
+function t3xShortcutLabel(sc, mac) {
+  const key = sc.key.length === 1 ? sc.key.toUpperCase() : sc.key[0].toUpperCase() + sc.key.slice(1);
+  const names = mac ? { ctrl: "⌃", alt: "⌥", shift: "⇧", meta: "⌘" } : { ctrl: "Ctrl", alt: "Alt", shift: "Shift", meta: "Meta" };
+  return [...["ctrl", "alt", "shift", "meta"].filter((m) => sc[m]).map((m) => names[m]), key].join(mac ? "" : "+");
+}
+
+/** 把扩展的菜单项插进 T3 的右键菜单：放在最后一组（删除那组）前面，自成一组。 */
+function t3xInsertMenu(items, extra) {
+  if (!extra.length) return items;
+  const last = items.findLastIndex((i) => i.separatorBefore);
+  const at = last < 0 ? items.length : last;
+  return [...items.slice(0, at), { ...extra[0], separatorBefore: true }, ...extra.slice(1), ...items.slice(at)];
 }
 
 const MAX_FILES = 64;
@@ -325,4 +376,4 @@ async function t3xUnzip(bytes, { maxFile = 5 << 20, maxTotal = 20 << 20, maxEntr
 }
 
 // @node-only
-if (typeof module === "object") module.exports = { t3xScopeKeys, t3xEnabledAt, t3xLocalesError, t3xEntryList, t3xCheckManifest, t3xCheckRegistry, t3xEffortModel, t3xParseGithub, t3xRawUrl, t3xNewerVersion, t3xUnzip, GITHUB_TOPIC, SLOTS, API_VERSION, SERVER_API_VERSION, AGENT_API_VERSION };
+if (typeof module === "object") module.exports = { t3xScopeKeys, t3xEnabledAt, t3xLocalesError, t3xEntryList, t3xCheckManifest, t3xCheckRegistry, t3xEffortModel, t3xParseGithub, t3xRawUrl, t3xNewerVersion, t3xUnzip, t3xParseShortcut, t3xMatchShortcut, t3xShortcutLabel, t3xInsertMenu, GITHUB_TOPIC, SLOTS, API_VERSION, SERVER_API_VERSION, AGENT_API_VERSION };

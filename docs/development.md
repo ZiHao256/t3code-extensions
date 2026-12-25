@@ -10,7 +10,9 @@ node lib/build.cjs     # 重新生成 registry/index.json
 
 本仓库只有宿主（补丁、`host` 接口、设置页、市场）和示例扩展。扩展各自在自己的仓库里开发、测试和发版，按[发布扩展](publishing.md)的流程走，宿主这边不用跟着改。
 
-改宿主接口：先在本仓库加接口、提高 `host/pure.js` 的 `API_VERSION` 并发布，再让用到新接口的扩展把 `apiVersion` 改成新值。
+示例扩展里 `examples/hello-badge` 放在市场里；`examples/ui-tour` 只给开发者对照，改了界面接口时一起改，测试会检查它用到了每个位置。
+
+改宿主接口：先在本仓库加接口（连同 `types/t3x.d.ts` 和 `docs/ui.md`）、提高 `host/pure.js` 的 `API_VERSION` 并发布，再让用到新接口的扩展把 `apiVersion` 改成新值。
 
 ## 发版
 

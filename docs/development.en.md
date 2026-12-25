@@ -10,7 +10,9 @@ node lib/build.cjs     # regenerate registry/index.json
 
 This repository contains only the host (patches, the `host` API, the settings page, the marketplace) and the example extension. Each extension is developed, tested and released in its own repository following [Publishing extensions](publishing.en.md); the host doesn't need to change for them.
 
-To change the host API, add the API here first, bump `API_VERSION` in `host/pure.js` and release, then have the extensions that use the new API set `apiVersion` to the new value.
+`examples/hello-badge` is in the marketplace; `examples/ui-tour` is only a reference for developers. Update it together with the UI APIs; a test checks that it uses every slot.
+
+To change the host API, add the API here first (along with `types/t3x.d.ts` and `docs/ui.en.md`), bump `API_VERSION` in `host/pure.js` and release, then have the extensions that use the new API set `apiVersion` to the new value.
 
 ## Releasing
 
