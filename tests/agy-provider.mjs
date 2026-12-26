@@ -1,5 +1,5 @@
 // 用官方 app 里真的 Antigravity provider（打过补丁的 T3 后台模块）跑额度来源的接法。由 verify.cjs 起子进程调用：
-//   node tests/agy-provider.mjs <补丁后的 server-*.mjs，末尾加了测试用的导出> <同目录的 Schema-*.mjs> <同目录的 Stream-*.mjs> <它导出 runForEach 用的名字>
+//   node tests/agy-provider.mjs <补丁后的 server.mjs，末尾加了测试用的导出> <同目录的 Schema-*.mjs> <同目录的 Stream-*.mjs> <它导出 runForEach 用的名字>
 // provider 的读取（probeUsage）是假的，它等的 Promise 由这里决定什么时候兑现；driver 里包的那层（AGY_DRIVER_PROBE）用 T3 的 Effect 单独跑。
 // 0.1.15 的后台模块压缩过：Effect 函数从 Effect 命名空间对象（Schema 模块导出的 { gen, promise, … }）按公开名字取，
 // AGY_DRIVER_PROBE 里的压缩名字按 patch-server.cjs 的 EFFECT / DRIVER_LOCALS 两张表喂进去。

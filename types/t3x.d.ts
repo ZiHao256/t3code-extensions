@@ -1,4 +1,4 @@
-// T3 Code Extensions 的类型定义（宿主 0.15.0，apiVersion 10）。
+// T3 Code Extensions 的类型定义（宿主 0.16.0，apiVersion 10）。
 // 用法：把这个文件放进自己的扩展仓库，web.js 第一行写 /// <reference path="./t3x.d.ts" />，后台脚本里写
 //   /** @param {import("./t3x").T3x} t3x */
 // 说明见 docs/writing-extensions.md 和 docs/ui.md。

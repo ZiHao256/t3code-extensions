@@ -1,5 +1,5 @@
 /* T3X_SERVER_HOST_V1 */
-// 注入 T3 后台主模块（server-*.mjs）：从 T3X_SERVER_DIR 加载后台扩展，给它们 t3x 接口。
+// 注入 T3 后台主模块（server.mjs）：从 T3X_SERVER_DIR 加载后台扩展，给它们 t3x 接口。
 // Antigravity driver 里的补丁通过 globalThis.__t3xServer 问这里有没有扩展接手额度，有就交给它读（没有就照 T3 自己读）。
 // 目录由 Electron 主进程写（server-main.cjs）：index.json 列出启用的扩展，code/<id>/<sha256>.mjs 是代码，data/<id>/ 归扩展自己用。
 export function t3xCreateServerHost({ dir, log = console, importModule = (href) => import(href), rpcRetryMs = 5000 } = {}) {

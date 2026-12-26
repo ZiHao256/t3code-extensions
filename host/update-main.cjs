@@ -42,7 +42,7 @@ const t3xUpdateMain = (() => {
   const PREVIOUS_APP = "T3 Code Extensions.app"; // install.cjs update 换包时把旧版挪到下载目录里的名字
   const MAX = { source: 32 << 20, official: 1 << 30, meta: 4 << 20, blockmap: 64 << 20 }; // blockmap：解压后
   const TIMEOUT = { meta: 30_000, asset: 30_000, source: 120_000 }; // 毫秒，从请求到收完；附件短一些，它太慢时还有源码包
-  // T3 0.1.17 的更新通道（和 0.1.15、0.1.16 一样）（preload 里 desktopBridge 的 getUpdateState / checkForUpdate / downloadUpdate / installUpdate / setUpdateChannel / onUpdateState）
+  // T3 的更新通道（0.1.15 到 0.1.18 都一样）（preload 里 desktopBridge 的 getUpdateState / checkForUpdate / downloadUpdate / installUpdate / setUpdateChannel / onUpdateState）
   const CH = {
     state: "desktop:update-state",
     get: "desktop:update-get-state",
@@ -214,7 +214,7 @@ const t3xUpdateMain = (() => {
   }
 
   async function getOfficial({ fetch, home, platform, arch, official, version, root, file, progress, asset, dir, expected }) {
-    // shortcut: 官方的 Linux 包到 0.1.16 为止没有 .blockmap，不试差量；0.1.17 的 AppImage 开始有了，旧包是 0.1.17 起的版本时（下一个 T3 版本）再去掉这个判断
+    // shortcut: Linux 不试差量：官方没有单独的 .blockmap（0.1.18 也是 404），AppImage 的分块索引在包的末尾（latest-linux*.yml 的 blockMapSize）；要省流量时再写从包尾读索引
     const old = platform === "linux" ? null : oldPackage({ home, platform, arch, official, version, root });
     if (old) {
       try {
@@ -381,7 +381,7 @@ const t3xUpdateMain = (() => {
   }
 
   /**
-   * 和 T3 自己装更新时一样（0.1.17 的 DesktopUpdates：writeUpdateRestartMarker / writeUpdateInProgressMarker），退出前在 <T3 数据目录>/runtime 留两个标记：
+   * 和 T3 自己装更新时一样（0.1.18 的 DesktopUpdates：writeUpdateRestartMarker / writeUpdateInProgressMarker），退出前在 <T3 数据目录>/runtime 留两个标记：
    * desktop-update-restart：后台关闭时当作更新重启（不释放托管的隧道）；desktop-update-in-progress：别的机器经 SSH 连过来时先等桌面版回来
    * （T3 最多等 60 秒），不自己起一个服务器占住数据目录、让重开的桌面版起不来。重开的 T3 起来后自己清掉。写不了不影响更新。
    */
@@ -524,7 +524,7 @@ const t3xUpdateMain = (() => {
   }
 
   /**
-   * 别的机器在 T3 的“更新 N 台机器”里更新这台时，T3 主进程的远程更新流程（0.1.17 的 DesktopRemoteUpdates：查新版、下载、报“准备好了”，
+   * 别的机器在 T3 的“更新 N 台机器”里更新这台时，T3 主进程的远程更新流程（0.1.18 的 DesktopRemoteUpdates：查新版、下载、报“准备好了”，
    * 发起的机器确认后再装）用的 updates（T3 的 DesktopUpdates 服务，关着自动更新时什么都不做）换成这里返回的：
    * 用本机更新按钮的同一个更新器（不会两边各下一份），版本号按 T3 的报：currentVersion 是本机的 T3 版本，
    * 查到的新宿主针对更新的 T3 时 availableVersion / downloadedVersion 是那个 T3 版本。发起的机器按 T3 版本比，装完等这台以那个版本重新连上。
@@ -677,9 +677,9 @@ const t3xUpdateMain = (() => {
     return path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "Programs", "t3code");
   }
 
-  // 远程更新的入口（install 里设好）：main.cjs 打过补丁的两处调用，见 lib/patch-server.cjs 的 REMOTE_UPDATES
+  // 远程更新的入口（install 里设好）：main.cjs 打过补丁的三处调用，见 lib/patch-server.cjs 的 REMOTE_UPDATES
   const EFFECT_KEYS = ["sync", "promise", "tryPromise", "fromNullishOr", "callback", "offerUnsafe"];
-  // T3 0.1.17 关着自动更新的原因（getAutoUpdateDisabledReason）里只有这一条是宿主造成的；管理员关掉更新、没有更新源等照 T3 的
+  // T3 0.1.18 关着自动更新的原因（getAutoUpdateDisabledReason）里只有这一条是宿主造成的；管理员关掉更新、没有更新源等照 T3 的
   const ENV_DISABLED = "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
   let remote = null;
   let remoteAllowed = false;

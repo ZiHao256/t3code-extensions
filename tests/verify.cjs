@@ -152,11 +152,11 @@ test("宿主设置页：无嵌套弹窗、对接 openSettings、appearancePatch 
 test("宿主运行时能在 ES 模块里编译", () => {
   const code = runtime();
   assert(code.startsWith(MARKER));
-  // 宿主追加在 T3 的模块末尾，依赖模块里的 React、jsx 运行时等名字（0.1.17 是 Z / $ / al）；这里只用 node --check 检查语法，名字由下面的补丁检查核对。
+  // 宿主追加在 T3 的模块末尾，依赖模块里的 React、jsx 运行时等名字（0.1.18 是 Z / $ / hc）；这里只用 node --check 检查语法，名字由下面的补丁检查核对。
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "t3x-rt-"));
   try {
     const file = path.join(dir, "rt.mjs");
-    fs.writeFileSync(file, `const Z={Component:class{}},$={},Ot=()=>[];\n${code}\nexport {};`);
+    fs.writeFileSync(file, `const Z={Component:class{}},$={},hc=()=>[];\n${code}\nexport {};`);
     const r = require("node:child_process").spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
   } finally {
@@ -223,10 +223,11 @@ function loadWithStubs(src) {
     .replace(/import\{([^}]*)\}from"[^"]+";/g, (_, list) => (names.push(...list.split(",").map((x) => x.split(" as ").pop().trim())), ""))
     .replace(/import\*as ([\w$]+) from"[^"]+";/g, (_, n) => (names.push(n), ""))
     .replace(/import"[^"]+";/g, "")
+    .replace(/\bimport\.meta\b/g, "__stub")
     .replace(/export\{([^}]*)\};?/, (_, list) => ((ret = `return {${list.split(",").map((x) => { const [l, e = l] = x.split(" as "); return `${JSON.stringify(e)}:${l}`; }).join(",")}};`), ""));
   const stub = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : k === "then" ? undefined : stub), apply: () => stub, construct: () => stub });
   // BroadcastChannel：0.1.15 起合并函数所在的模块顶层会开一个，真的 BroadcastChannel 会让进程一直不退出
-  const globals = ["window", "document", "navigator", "localStorage", "sessionStorage", "location", "self", "BroadcastChannel"];
+  const globals = ["URL", "window", "document", "navigator", "localStorage", "sessionStorage", "location", "self", "BroadcastChannel"];
   return new Function("__stub", ...globals, `${names.length ? `const ${names.map((n) => `${n}=__stub`).join(",")};` : ""}\n${body}\n${ret}`)(stub, ...globals.map(() => stub));
 }
 
@@ -277,7 +278,7 @@ if (officialVersion === T3_VERSION) {
       const [, menuShow, menuExport] = /export\{([\w$]+) as ([\w$]+)\};/.exec(contextMenuPatch.apply(""));
       assert(coreSrc.includes(`m.${menuExport}(items, position)`), "host.contextMenu 要调用补出去的导出名");
       assert(new RegExp(`function ${escRe(menuShow)}\\(e,t,n,r=[\\w$]+,i\\)\\{return [\\w$]+\\(\\),new Promise`).test(menu) && menu.includes(`.showContextMenu(e,t,n):${menuShow}(e,t,n,i,r?.minWidth)`), "右键菜单函数变了（要是不用原生菜单时用的那个）");
-      // showConfirm 动态引入 T3 的确认框：导出名（0.1.17 是 ID）是 confirm(message, { variant })，没有确认框挂载时返回 undefined
+      // showConfirm 动态引入 T3 的确认框：导出名（0.1.18 是 Kj）是 confirm(message, { variant })，没有确认框挂载时返回 undefined
       const confirmName = /CONFIRM_MODULE = "\.\/([\w.-]+)"/.exec(coreSrc)[1];
       const confirmSrc = before.read(`apps/server/dist/client/assets/${confirmName}`).toString("utf8");
       const confirmExp = /\(await m\.([\w$]+)\(message, options\)\)/.exec(coreSrc)[1];
@@ -337,7 +338,7 @@ if (officialVersion === T3_VERSION) {
       const serverImports = new Map([...serverSrc.matchAll(/import\{([^}]*)\}from"\.\/([\w.-]+)"/g)].flatMap(([, names, file]) => names.split(",").map((x) => { const [exp, alias = exp] = x.split(" as "); return [alias, { exp, file }]; })));
       const distSrc = (file) => before.read(`apps/server/dist/${file}`).toString("utf8");
       const exportLocals = (src) => new Map([...src.matchAll(/export\{([^}]*)\}/g)].flatMap((m) => m[1].split(",").map((x) => { const [l, e = l] = x.split(" as "); return [e, l]; })));
-      const PROVIDER_SCOPE_TAG = "Ga"; // provider 里 y=yield*Ga：Effect.scope
+      const PROVIDER_SCOPE_TAG = "Mc"; // provider 里 _=yield*Mc：Effect.scope
       for (const [name, alias] of Object.entries({ ...EFFECT, scope: PROVIDER_SCOPE_TAG })) {
         const imp = serverImports.get(alias);
         assert.match(imp?.file ?? "", /^Schema-[\w-]+\.mjs$/, `T3 后台模块的 ${alias} 不是从 Effect 导入的`);
@@ -354,7 +355,7 @@ if (officialVersion === T3_VERSION) {
       assert(providerAt > 0 && provider.length > 0 && provider.length < 20000, "Antigravity provider 的范围变了");
       const P = PROVIDER_LOCALS;
       assert(provider.startsWith(`(\`makeAntigravityProvider\`)(function*(${P.settings},${P.options}){`), "provider 的参数变了");
-      for (const decl of [`,${P.scope}=yield*${PROVIDER_SCOPE_TAG},`, `,${P.refreshUsage}=U(\`AntigravityProvider.refreshUsage\`)(function*(e=!1){`, `yield*run(g,a7(b,${P.options}.probeUsage)`, `${EFFECT.ignoreCause}({log:!0}),${EFFECT.forkIn}(${P.scope})`, RESET_USAGE, `,${P.resetUsage}=${EFFECT.gen}(function*(){`, `if(!${P.settings}.enabled)return yield*h`]) {
+      for (const decl of [`,${P.scope}=yield*${PROVIDER_SCOPE_TAG},`, `,${P.refreshUsage}=R(\`AntigravityProvider.refreshUsage\`)(function*(e=!1){`, `yield*run(m,yx(v,${P.options}.probeUsage)`, `${EFFECT.ignoreCause}({log:!0}),${EFFECT.forkIn}(${P.scope})`, RESET_USAGE, `,${P.resetUsage}=${EFFECT.gen}(function*(){`, `if(!${P.settings}.enabled)return yield*p`]) {
         assert(provider.includes(decl), `Antigravity provider 里没有 ${decl}`);
       }
       // driver：插进去的读取用到的局部变量按 0.1.14 可读版对照
@@ -364,31 +365,31 @@ if (officialVersion === T3_VERSION) {
       const D = DRIVER_LOCALS;
       for (const decl of [
         `({instanceId:${D.instanceId},`,
-        `${D.settings}={...s,enabled:i}`,
+        `${D.settings}={...o,enabled:i}`,
         `${D.auth}={authMethod:${D.settings}.authMethod,`,
-        `,${D.processEnvironment}=yield*y7(yield*v7(r)),`, // 环境变量由 driver 收到的 environment 算
-        `${D.profileDirectory}=k.profile,`,
+        `,${D.processEnvironment}=yield*Tx(yield*Ex(r)),`, // 环境变量由 driver 收到的 environment 算
+        `${D.profileDirectory}=E.profile,`,
         `=${D.path}.join(${D.profileDirectory},\`t3-runtime-modes.json\`)`,
-        `yield*${D.fileSystem}.readFileString(te)`,
+        `yield*${D.fileSystem}.readFileString(ee)`,
         `${D.installation}.resolve(${D.settings}.binaryPath,${D.processEnvironment}).pipe(${EFFECT.option})`,
-        `${D.usage}=yield*GN({profileDirectory:${D.profileDirectory},authMethod:${D.auth}.authMethod,environment:${D.processEnvironment},`,
-        `.pipe(P(e=>e.enableProviderUpdateChecks),${EFFECT.orElseSucceed}(()=>!0))`,
+        `${D.usage}=yield*fN({profileDirectory:${D.profileDirectory},authMethod:${D.auth}.authMethod,environment:${D.processEnvironment},`,
+        `.pipe(k(e=>e.enableProviderUpdateChecks),${EFFECT.orElseSucceed}(()=>!0))`,
       ]) {
         assert(driver.includes(decl), `Antigravity driver 里没有 ${decl}`);
       }
-      assert(serverSrc.includes("GN=U(`makeAntigravityUsageProbe`)"), "usage 要是 makeAntigravityUsageProbe 的结果");
+      assert(serverSrc.includes("fN=R(`makeAntigravityUsageProbe`)"), "usage 要是 makeAntigravityUsageProbe 的结果");
       assert(serverSrc.includes(`${PROVIDER_CALL.slice(0, -2)}`) && serverSrc.includes(`probeUsage:${D.usage}.probe,usageAccess:a,clearUsage:${D.usage}.clear,readAccountEmail:${D.usage}.accountEmail,`), "driver 交给 provider 的读取变了");
       // “还没登录”和 T3 自己的读取认的是同一个 token 文件，选文件的规则（unified 登录）、要删的 0.1.16 登录副本也和 AGY_DRIVER_PROBE 照抄的一样
-      assert(serverSrc.includes("c=r.join(e.profileDirectory,`antigravity-acp`),l=`antigravity-oauth-token`,"), "T3 认 Antigravity 登录的 token 文件换了");
-      assert(serverSrc.includes("u=`${l}-unified`,f=`${u}-session`,p=[``,`1`,`true`,`on`].includes((e.environment.AGY_UNIFIED_LOGIN??``).trim().toLowerCase()),m=M(function*(){return p&&(yield*t.exists(r.join(c,f)))?u:(yield*t.exists(r.join(c,l)))?l:void 0})"), "T3 选 Antigravity 登录文件的规则变了");
-      assert(serverSrc.includes("_=t.remove(r.join(e.profileDirectory,`usage-home`,`.gemini`,`antigravity-cli`,l),{force:!0})"), "T3 清理的旧登录副本换了位置");
-      assert(serverSrc.includes("return g=void 0,yield*A(`credentialChanged`)"), "T3 读完不再核对登录文件");
+      assert(serverSrc.includes("s=r.join(e.profileDirectory,`antigravity-acp`),c=`antigravity-oauth-token`,"), "T3 认 Antigravity 登录的 token 文件换了");
+      assert(serverSrc.includes("l=`${c}-unified`,u=`${l}-session`,d=[``,`1`,`true`,`on`].includes((e.environment.AGY_UNIFIED_LOGIN??``).trim().toLowerCase()),f=F(function*(){return d&&(yield*t.exists(r.join(s,u)))?l:(yield*t.exists(r.join(s,c)))?c:void 0})"), "T3 选 Antigravity 登录文件的规则变了");
+      assert(serverSrc.includes("h=t.remove(r.join(e.profileDirectory,`usage-home`,`.gemini`,`antigravity-cli`,c),{force:!0})"), "T3 清理的旧登录副本换了位置");
+      assert(serverSrc.includes("return m=void 0,yield*G(`credentialChanged`)"), "T3 读完不再核对登录文件");
       // 没有扩展接手时照 T3 自己读：T3 的读取要留着
       const patchedServer = serverPatch.apply(serverSrc);
       assert(patchedServer.includes(AGY_MARKER) && patchedServer.includes("probeUsage:t3xUsageProbe,") && patchedServer.includes(`return yield*${D.usage}.probe;`), "额度补丁没有打上");
-      assert(patchedServer.includes("GN=U(`makeAntigravityUsageProbe`)") && patchedServer.includes(`clearUsage:${D.usage}.clear,`), "T3 自己的读取不该被去掉");
+      assert(patchedServer.includes("fN=R(`makeAntigravityUsageProbe`)") && patchedServer.includes(`clearUsage:${D.usage}.clear,`), "T3 自己的读取不该被去掉");
       // 宿主运行时绑定的 React / jsx / 档位选项函数，要是这个模块顶层真有的名字（未声明的名字到启动时才报 ReferenceError）
-      const bind = /\}\)\(\{React:([\w$]+),jsx:([\w$]+),choices:([\w$]+),agent:\{commands:([\w$]+),useCommand:([\w$]+),useThreads:([\w$]+),useProjects:([\w$]+)\},portal:([\w$]+)\.createPortal,ui:\{[^}]*\},banner:\{Attachment:f3\.Attachment,Item:jC\},panels:ih,panelThread:c2,threadShell:Eh,atoms:\{registry:([\w$]+),server:([\w$]+),t3:\{([^}]*)\}\},version:"[\d.]+"\}/.exec(runtime());
+      const bind = /\}\)\(\{React:([\w$]+),jsx:([\w$]+),choices:([\w$]+),agent:\{commands:([\w$]+),useCommand:([\w$]+),useThreads:([\w$]+),useProjects:([\w$]+)\},portal:([\w$]+)\.createPortal,ui:\{[^}]*\},banner:\{Attachment:_6\.Attachment,Item:PO\},panels:r1,panelThread:\$1,threadShell:og,atoms:\{registry:([\w$]+),server:([\w$]+),t3:\{([^}]*)\}\},version:"[\d.]+"\}/.exec(runtime());
       assert(bind, "找不到宿主运行时的 bind");
       const t3Atoms = Object.fromEntries(bind[11].split(",").map((kv) => kv.split(":")));
       for (const name of [...bind.slice(1, 11), ...Object.values(t3Atoms)]) {
@@ -398,7 +399,7 @@ if (officialVersion === T3_VERSION) {
       }
       // React、jsx 也按用法认（名字都是模块顶层的，写反了上面照样通过）
       assert(chatSrc.includes(`(0,${bind[1]}.useState)(`) && chatSrc.includes(`(0,${bind[2]}.jsx)(`) && chatSrc.includes(`(0,${bind[2]}.jsxs)(`), "React / jsx 要是聊天模块自己用的那两个");
-      // 名字存在还不够：档位选项函数要是 T3 档位列表组件自己调用的那个（0.1.17 是 let e=al(i.descriptor)）
+      // 名字存在还不够：档位选项函数要是 T3 档位列表组件自己调用的那个（0.1.18 是 let e=hc(i.descriptor)）
       const { EFFORT_FN } = require("../lib/patch.cjs");
       const effortAt = chatSrc.indexOf(EFFORT_FN);
       assert(effortAt >= 0, "找不到档位列表组件");

@@ -92,7 +92,7 @@ my-ext/
 | `host.tray` | 说明 |
 |---|---|
 | `set({ title?, tooltip?, icon?, template?, status?, items?, popover? })` | 显示或更新图标。`icon` 是扩展包 `assets` 里的 PNG 路径，或者扩展自己画的 PNG data URL，文件最大 64 KB，宽最多 512、高最多 64 像素；也可以给 `{ onDark, onLight }` 两张（apiVersion 9），宿主按图标所在区域的深浅挑一张。`template` 默认 `true`：单色图，宿主按平台着色；彩色图要写 `false`。`status` 是 `{ color: "#rrggbb", text? }`（apiVersion 9，`text` 最多 40 字，要和 `icon` 一起用），宿主按平台画状态点和状态文字，不给或 `null` 是没有状态。`title` 是图标旁边的文字（最多 40 字），`title` 和 `icon` 至少要有一个。`tooltip` 是悬停说明（最多 1000 字）。`items` 最多 60 项：`{ id, label, detail?, tooltip?, disabled?, separatorBefore? }`，`detail` 是第二行小字，`tooltip` 是悬停说明（最多 1000 字），`disabled` 的项可以当分组标题。`popover` 是 `{ width, height }`（宽 240–560、高 60–760），有它时点图标开关小窗、右键弹 `items` 的菜单；没有时点开就是菜单。小窗大小以最近一次 `set` 或 `resize` 为准，所以每次 `set` 都要带上当前大小 |
-| `Popover` | 组件：`h(host.tray.Popover, null, 内容)` 把内容画进小窗。内容还在 T3 的 React 树里，hooks、`host.agent` 照常用。小窗照搬 T3 窗口的样式表和主题（深浅色），页面背景透明，圆角、边框、背景色由扩展自己画；还没 `set` 过 `popover` 时什么都不画。小窗收起时也照常排版（打开时大小已经对了），所以里面不要放一直在动的动画。macOS 上每次点图标都换一个新窗口，内容会重新挂载：要跨开关保留的状态（滚动位置、选中的标签页等）放在 `Popover` 外面的组件里 |
+| `Popover` | 组件：`h(host.tray.Popover, null, 内容)` 把内容画进小窗。内容还在 T3 的 React 树里，hooks、`host.agent` 照常用。小窗照搬 T3 窗口的样式表和主题（深浅色），页面背景透明，圆角、边框、背景色由扩展自己画；还没 `set` 过 `popover` 时什么都不画。小窗里的内容出错时只有小窗换成一句提示，图标照常，关掉再点开会重试（宿主 0.16.0 起）。小窗收起时也照常排版（打开时大小已经对了），所以里面不要放一直在动的动画。macOS 上每次点图标都换一个新窗口，内容会重新挂载：要跨开关保留的状态（滚动位置、选中的标签页等）放在 `Popover` 外面的组件里 |
 | `usePopover()` | React hook：`{ open, close({ focusWindow? }), resize({ width, height }) }`。`open` 是小窗现在是否打开；`close({ focusWindow: true })` 收起后把 T3 窗口提到前面（打开会话时用）。小窗失焦或按 Esc 会收起（扩展处理了 Esc 并 `preventDefault` 时不收） |
 | `onSelect(fn)` | 点菜单项时先把 T3 窗口提到前面，再调 `fn(itemId)`。返回取消函数，停用时自动取消 |
 | `clear()` | 去掉图标和小窗 |
@@ -103,7 +103,7 @@ my-ext/
 - Windows：图标在任务栏的通知区域（可能先被收进 ^ 溢出区），按屏幕缩放画成 16 像素 × 缩放的方块：宽图取左边一块，单色图按任务栏深浅涂白或黑，`status` 是右下角的状态点。图标旁边放不下字：`status.text`（没有时是 `title`）放到悬停说明的第一行。小窗开在任务栏那一边，图标在溢出区里时开在鼠标旁边。
 - Linux：图标在桌面环境的托盘里（GNOME 要装 AppIndicator 扩展），和 Windows 一样画成方块（32 像素，由托盘缩到面板的大小），单色图按深色面板涂白；`status.text`（没有时是 `title`）放到悬停说明。拿不到图标的位置，小窗开在鼠标旁边。
 
-小窗里的键盘事件在小窗自己的 `document` 上（用组件里元素的 `ownerDocument` 拿到）。菜单栏只在窗口里的宿主活着时更新：T3 窗口关掉后图标也跟着去掉，重新打开窗口时扩展再 `set` 一次。
+小窗里的键盘事件在小窗自己的 `document` 上（用组件里元素的 `ownerDocument` 拿到）。菜单栏只在窗口里的宿主活着时更新：T3 窗口关掉后图标也跟着去掉，重新打开窗口时扩展再 `set` 一次（Windows、Linux 上打开了 T3 的「在托盘中继续运行」时，关窗只是藏起来，图标还在）。
 
 ## T3 内部数据
 
@@ -116,9 +116,19 @@ my-ext/
 | `subscribe(atom, fn)` | 值变了调 `fn()`，返回取消函数；扩展停用时自动取消 |
 | `useAtom(atom)` | React hook：订阅 atom 的值，`atom` 是 `null` 时返回 `undefined` |
 
-T3 自己的界面组件和其他模块不用经过宿主：扩展里直接 `import("/assets/<文件名>.js")`，拿到的和 T3 用的是同一个模块实例（同一份 React、同一个 atom registry），比如菜单栏会话用 `import("/assets/usagePagePreferences-CfHLxpes.js")` 的 `s` 画 T3 用量页的「限制」页（T3 0.1.17；0.1.16 是 `UsageAccessDialog-BxSJ598E.js` 的 `a`）。文件名带哈希、导出名是压缩后的字母，都跟着 T3 版本变。
-
 这些是 T3 压缩代码里的内部对象，结构跟着 T3 版本走：宿主只保证在它针对的 T3 版本（README 里的对照表）上交出的是上面这几组，组里每个 atom 的值是什么形状要自己看 T3 的代码。T3 更新后可能要跟着改；能用整理过的接口时优先用整理过的接口。
+
+## T3 升级后扩展要不要改
+
+T3 每次升级，要改的应该只有宿主。能做到什么程度，看扩展用的是哪一类接口：
+
+| 用的东西 | T3 升级后 |
+|---|---|
+| 宿主整理过的接口：本文和[界面接口](ui.md)里除下面两行以外的全部 | 不用改，宿主负责跟上。T3 自己去掉或重做了某个功能时，对应的接口可能变成空的或用不了 |
+| T3 的东西原样交出：`host.ui` 里组件的参数，`chat.overlay` 和 `host.chat.last()` 的 `providers`、`subagents`、`context` | 名字和入口由宿主保证，里面的参数和字段跟着 T3，多数时候不用改 |
+| 不保证的：`host.t3`、`row.raw`，以及绕过宿主的做法（自己 `import("/assets/…")`、扫描 T3 的模块、按类名或 `data-*` 找 T3 的页面元素、直接连 T3 后台的 WebSocket 或数据库） | 随时可能坏，要自己跟着改 |
+
+不要自己 `import("/assets/<文件名>.js")`：文件名带哈希、导出名是压缩后的字母，T3 每个版本都会变，扩展就得每个版本都发一次更新。缺什么接口，到[宿主仓库](https://github.com/ZiHao256/t3code-extensions/issues)提。
 
 ## 系统能力
 

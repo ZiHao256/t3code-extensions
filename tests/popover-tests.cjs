@@ -68,7 +68,7 @@ function fakeDoc() {
 
 function loadTray({ bridge, main, opened, observers }) {
   const src = ["tray-icon.js", "tray.js"].map((f) => fs.readFileSync(path.join(ROOT, "host", f), "utf8")).join("\n");
-  const React = { useSyncExternalStore: (sub, get) => (sub(() => {}), get()), useMemo: (fn) => fn() };
+  const React = { useSyncExternalStore: (sub, get) => (sub(() => {}), get()), useMemo: (fn) => fn(), createElement: (type, props, children) => ({ type, props, children }) };
   const bind = { portal: (children, root) => ({ portal: children, root }) };
   const window = {
     open(...args) {
@@ -89,7 +89,21 @@ function loadTray({ bridge, main, opened, observers }) {
       this.dead = true;
     }
   }
-  return new Function("serverBridge", "L", "TAG", "React", "bind", "document", "window", "MutationObserver", `${src}\nreturn { trayApi };`)(bridge, (zh) => zh, "[t3x]", React, bind, main, window, MutationObserver);
+  return new Function("serverBridge", "L", "TAG", "React", "bind", "document", "window", "MutationObserver", "Guard", `${src}\nreturn { trayApi };`)(bridge, (zh) => zh, "[t3x]", React, bind, main, window, MutationObserver, "Guard");
+}
+
+/** core.js 里真的 Guard 类，配一个只有 setState 的 Component。 */
+function loadGuard() {
+  const [src] = /^class Guard extends React\.Component \{\n[\s\S]*?\n\}$/m.exec(fs.readFileSync(path.join(ROOT, "host/core.js"), "utf8"));
+  class Component {
+    constructor(props) {
+      this.props = props;
+    }
+    setState(s) {
+      this.state = { ...this.state, ...s };
+    }
+  }
+  return new Function("React", "L", "TAG", "bump", `${src}\nreturn Guard;`)({ Component }, (zh) => zh, "[t3x]", () => {});
 }
 
 module.exports = (test) => {
@@ -294,7 +308,10 @@ module.exports = (test) => {
     const doc = opened[0].document;
     const root = doc.body.children[0];
     assert.equal(root.className, "t3x-popover-root");
-    assert.deepEqual(api.Popover({ children: "内容" }), { portal: "内容", root }, "portal 进小窗的根节点");
+    const drawn = api.Popover({ children: "内容" });
+    assert.equal(drawn.root, root, "portal 进小窗的根节点");
+    assert.deepEqual([drawn.portal.type, drawn.portal.children, drawn.portal.props.rec.manifest.id, drawn.portal.props.resetKey], ["Guard", "内容", "bar", false], "小窗里另有一层错误边界：里面出错不会卸掉外面的图标");
+    assert.match(drawn.portal.props.fallback.type().children, /小窗出错了/);
     assert.deepEqual(doc.head.children.map((n) => n.nodeName), ["STYLE", "LINK", "STYLE"], "复制样式表（meta 不要），最后是宿主的底");
     assert.match(doc.head.children.at(-1).textContent, /background:transparent!important/);
     assert.deepEqual(doc.documentElement.attributes, [{ name: "class", value: "dark" }, { name: "lang", value: "zh" }], "深浅色、语言跟着 T3 窗口");
@@ -324,6 +341,7 @@ module.exports = (test) => {
     assert.equal(api.usePopover().open, false);
     onPopover("bar", true);
     assert.equal(api.usePopover().open, true, "主进程说开了");
+    assert.equal(api.Popover({ children: "内容" }).portal.props.resetKey, true, "开关一次就重试");
     doc.listeners.keydown[0]({ key: "Escape", defaultPrevented: false });
     assert.deepEqual(calls.at(-1), ["popover", "bar", false, null], "Esc 收起");
     await api.usePopover().close({ focusWindow: true });
@@ -428,5 +446,34 @@ module.exports = (test) => {
     for (const fn of life.disposers.splice(0).reverse()) fn();
     assert(observers.at(-1).dead && api.Popover({ children: "内容" }) === null, "停用时停止同步样式、不再画");
     assert.deepEqual(calls.at(-1), ["clear", "bar"], "停用时让主进程去掉图标和小窗");
+  });
+
+  test("错误边界：出错时画 fallback 并记到扩展那一行，resetKey 变了才重试，没给 resetKey 的一直是 fallback", () => {
+    const Guard = loadGuard();
+    const step = (g, props) => {
+      const prev = g.props;
+      g.props = props;
+      g.componentDidUpdate(prev);
+      return g.render();
+    };
+    const rec = { manifest: { id: "bar" }, error: null };
+    const props = { rec, fallback: "提示", children: "内容", resetKey: true };
+    const g = new Guard(props);
+    assert.equal(g.render(), "内容");
+    const { error } = console;
+    console.error = () => {};
+    try {
+      g.componentDidCatch(new Error("坏了"));
+    } finally {
+      console.error = error;
+    }
+    g.setState(Guard.getDerivedStateFromError());
+    assert.match(rec.error, /坏了/);
+    assert.equal(step(g, { ...props }), "提示", "只是重画：不重试，免得一直出错一直画");
+    assert.equal(step(g, { ...props, resetKey: false }), "内容");
+    const { resetKey, ...plain } = props;
+    const other = new Guard(plain);
+    other.setState(Guard.getDerivedStateFromError());
+    assert.equal(step(other, { ...plain }), "提示");
   });
 };

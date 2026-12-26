@@ -500,7 +500,7 @@ module.exports = (test, official) => {
     const has = (s) => (body) => body.includes(s);
     // 组件名换成 data-slot 就是 T3 的写法；对不上名字的列在这里
     const special = {
-      Tooltip: has("label:"), Spinner: has("role:`status`"), Menu: has("actionsRef"), Popover: has("actionsRef"), Select: has("actionsRef"), Dialog: has("ownerDocument"),
+      Tooltip: has("label:"), Spinner: has("role:`status`"), Menu: has("actionsRef"), Popover: has("actionsRef"), Select: has("actionsRef"), Dialog: has("ownerDocument"), DialogPopup: has("dialog-popup"),
       MenuLabel: has("menu-label"), SelectLabel: has("select-group-label"), InputGroupInput: has("unstyled:!0"),
       Section: has("hideTitle:"), Row: has("resetAction:"), PageHeader: has("--workspace-topbar-height"), PageContainer: has("mx-auto flex w-full flex-col"), ScrollArea: has("scroll-area"),
     };
@@ -520,8 +520,8 @@ module.exports = (test, official) => {
     }
     assert(runtime().includes("ui:{Button:t3xUiButton,"), "组件表没有交给宿主");
     // bind.panelThread：side chat 的面板放在哪个会话里，T3 自己打开面板前也这样换算
-    const store = official("apps/server/dist/client/assets/PierreEntryIcon-CBgEP0BP.js");
-    assert(store.includes("function __(e){return h_.get(q(e))??e}") && /[{,]__ as wS[,}]/.test(store));
-    assert(/[{,]wS as c2[,}]/.test(official("apps/server/dist/client/assets/ChatView-VAnpY6qP.js")) && runtime().includes("panelThread:c2,"));
+    const store = official("apps/server/dist/client/assets/PierreEntryIcon-DWjsIoyw.js");
+    assert(store.includes("function dh(e){return uh.get(Y(e))??e}") && /[{,]dh as Ww[,}]/.test(store));
+    assert(/[{,]Ww as \$1[,}]/.test(official("apps/server/dist/client/assets/ChatView-C7QGXF8Z.js")) && runtime().includes("panelThread:$1,"));
   });
 };

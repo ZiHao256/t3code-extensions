@@ -4,7 +4,7 @@
 // 并用 T3 真的步骤函数（remoteUpdateFlow.ts）把几种情况走一遍：要能走完，不能卡到 T3 的 20 分钟超时，也不能反复查。
 const assert = require("node:assert/strict");
 
-const T3 = "0.1.17";
+const T3 = "0.1.17"; // 测试里这台机器当前的 T3 版本，和补丁针对的版本无关
 const HOST_RELEASE = { version: "0.15.0", t3Version: "0.1.18" }; // 针对更新的 T3
 const HOST_ONLY = { version: "0.14.1", t3Version: T3 }; // 只换宿主
 
@@ -84,7 +84,7 @@ const updateMain = require("../host/update-main.cjs");
 const adapt = (updater, t3 = { configure: "T3 自己的" }) => updateMain.remoteUpdates(t3, updater, { t3Version: T3, runtime: RUNTIME, listeners: updater.listeners }, E);
 
 /**
- * T3 0.1.17 的远程更新流程（main.cjs 里 DesktopRemoteUpdates 的 handleRequest）的简化版：步骤由 flow.nextRemoteDesktopUpdateStep 定（官方 app 里真的），
+ * T3 0.1.18 的远程更新流程（main.cjs 里 DesktopRemoteUpdates 的 handleRequest）的简化版：步骤由 flow.nextRemoteDesktopUpdateStep 定（官方 app 里真的），
  * 查、下载另起（晚一拍才开始），没被接受时 250 毫秒后再看，收到变化就重读 getState 再走一步。返回 T3 报给发起机器的结果；2 秒没结果算卡住（实际是等到 20 分钟超时）。
  */
 function request(updates, flow, req) {

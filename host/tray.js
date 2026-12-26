@@ -23,6 +23,11 @@ function popupOf(id) {
 const emitPopup = (p) => {
   for (const fn of [...p.subs]) fn();
 };
+/** 小窗里的内容出错时画的提示：小窗页面是透明的，底色、圆角自己画。具体的错误在 设置 → 扩展 那一行。 */
+function PopoverError() {
+  const text = L("这个小窗出错了。关掉再点开会重试；还不行就到 T3 的 设置 → 扩展 里更新这个扩展。", "This popover ran into an error. Close it and open it again to retry; if that doesn’t help, update the extension in T3’s Settings → Extensions.");
+  return React.createElement("div", { role: "alert", style: { padding: 16, borderRadius: 12, border: "1px solid var(--border)", background: "var(--popover)", color: "var(--popover-foreground)", fontSize: 13, lineHeight: "20px" } }, text);
+}
 const subscribePopup = (id) => (fn) => {
   const p = popupOf(id);
   p.subs.add(fn);
@@ -198,7 +203,9 @@ function trayApi(rec, life) {
   const subscribe = subscribePopup(id);
   function Popover({ children }) {
     const root = React.useSyncExternalStore(subscribe, () => trayPopups.get(id)?.root ?? null);
-    return root ? bind.portal(children, root) : null;
+    const open = React.useSyncExternalStore(subscribe, () => trayPopups.get(id)?.open === true);
+    // 小窗里出错只换掉小窗的内容，外面的图标、状态照常；开关一次小窗就重试
+    return root ? bind.portal(React.createElement(Guard, { rec, resetKey: open, fallback: React.createElement(PopoverError) }, children), root) : null;
   }
   /**
    * 显示或更新菜单栏图标：{ title?, tooltip?, icon?（包里的 PNG、PNG 的 data URL，或 { onDark, onLight }）, template?（默认 true，单色图，宿主按平台着色）,
