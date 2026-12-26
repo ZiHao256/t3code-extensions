@@ -466,6 +466,8 @@ const hostUi = Object.freeze({
   ...bind.ui,
   /** 24×24 的线条图标，名字见 host/icons.js。 */
   Icon: ({ name, size = 16, className }) => t3xIcon(name, size, className),
+  ProjectIcon,
+  ProviderIcon,
   /** composer.banner 位置用的横幅，和 T3 自己的提示排在一起：{ variant?, icon?, title, description?, actions?, onDismiss?, children? }。那个位置只显示横幅。 */
   ComposerBanner: (item) => h(bind.banner.Attachment, null, h(bind.banner.Item, { item })),
 });

@@ -14,6 +14,14 @@ node lib/build.cjs     # 重新生成 registry/index.json
 
 改宿主接口：先在本仓库加接口（连同 `types/t3x.d.ts` 和 `docs/ui.md`）、提高 `host/pure.js` 的 `API_VERSION` 并发布，再让用到新接口的扩展把 `apiVersion` 改成新值。
 
+## 跟进 T3 新版本
+
+只改宿主：T3 改了什么，由宿主换回文档里写的样子，不让扩展跟着改。
+
+1. 改补丁位置和校验和（`lib/`）、`package.json` 的 `t3Version`，跑 `npm test`。测试会拿新版 T3 核对接口用到的函数、字段还在不在、是不是原来那个意思，报哪项就在宿主里修哪项。
+2. 把「浏览」里各扩展**已经发布的版本原样**装进打好补丁的 app，每个都实际打开用一遍（菜单栏小窗的每一页、桌宠、边缘光、推理滑条、额度条……）。有坏的先修宿主；只有扩展用了[不保证的东西](writing-extensions.md#t3-升级后扩展要不要改)时才改扩展。
+3. 不要在跟进 T3 的版本里顺带提高 `API_VERSION`：新接口另发一版。
+
 ## 发版
 
 先改 `package.json` 的 `version` 并提交，再：

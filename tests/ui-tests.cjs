@@ -32,7 +32,7 @@ function load() {
   const code = `${source("pure.js")}\n${source("core.js").replace("function showToast(", "function realToast(")}\n${source("slots.js")}\nconst h = React.createElement;
     return { makeApi, records, store, addEntry, deactivate, Slot, SlotEntries, CodeBlock, PageView, PanelSurface, paletteItems, panelActions, panelTitle, withMenu, runMenu, onShortcut, setActiveChat, setNavigate, listThreads, hidingVersion, trackComposer, PanelIcon, settingsUi,
       setChat(c, composer) { lastChat = c; setActiveChat(c); return trackComposer(c, composer); } };`;
-  const names = { agentApi: noop, outputsApi: noop, serverApi: noop, trayApi: noop, t3Api: noop, systemApi: noop, queueServerSync() {}, showToast: (t) => calls.toasts.push(t), hasT3: (r) => r.manifest.permissions?.includes("t3-internals"), t3xIcon: (n) => `icon:${n}`, location: { hash: "#/", pathname: "/" }, window: {}, console: { error: (...a) => calls.errors.push(a.join(" ")) } };
+  const names = { agentApi: noop, outputsApi: noop, serverApi: noop, trayApi: noop, t3Api: noop, systemApi: noop, queueServerSync() {}, showToast: (t) => calls.toasts.push(t), hasT3: (r) => r.manifest.permissions?.includes("t3-internals"), t3xIcon: (n) => `icon:${n}`, ProjectIcon: noop, ProviderIcon: noop, location: { hash: "#/", pathname: "/" }, window: {}, console: { error: (...a) => calls.errors.push(a.join(" ")) } };
   const host = new Function("bind", ...Object.keys(names), code)(bind, ...Object.values(names));
   host.setNavigate((to) => calls.nav.push(to));
   const add = (id, manifest = {}) => {
@@ -480,7 +480,7 @@ module.exports = (test, official) => {
   test("示例 ui-tour 用到了每个位置", () => {
     const ext = readExtension(path.join(ROOT, "examples", "ui-tour"));
     for (const slot of Object.keys(pure.SLOTS)) if (!["chat.overlay", "composer.effort"].includes(slot)) assert(ext.files["web.js"].includes(`host.register("${slot}"`), slot);
-    for (const [, name] of ext.files["web.js"].matchAll(/\bui\.([A-Z]\w+)/g)) assert(["Icon", "ComposerBanner"].includes(name) || Object.values(UI_KIT).some((m) => name in m), `ui.${name}`);
+    for (const [, name] of ext.files["web.js"].matchAll(/\bui\.([A-Z]\w+)/g)) assert(["Icon", "ComposerBanner", "ProjectIcon", "ProviderIcon"].includes(name) || Object.values(UI_KIT).some((m) => name in m), `ui.${name}`);
   });
 
   test("类型定义和实际接口对得上：组件名、界面位置、host 的各组接口", () => {

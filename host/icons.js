@@ -112,3 +112,30 @@ function t3xIcon(name, size = 14, className = "") {
     shapes.map(([tag, props], i) => h(tag, { key: i, ...props })),
   );
 }
+
+// apiVersion 11：host.ui 里 T3 自己的项目图标和 provider 图标。扩展只给 id，T3 的数据和组件参数由宿主对上；
+// 找不到或画不出来时画 fallback，不算扩展出错（所以不记到扩展那一行）。className 用来定大小，比如 T3 有的 "size-4"。
+const T3_ICONS = { manifest: { id: "T3 图标" }, error: null };
+const t3Drawn = (key, fallback, node) => React.createElement(Guard, { rec: T3_ICONS, resetKey: key, fallback }, node);
+
+/** 在 T3 里设的图标、仓库里的 favicon，都没有时是 T3 画的字母缩写。 */
+function ProjectIcon({ environmentId, projectId, className, fallback = null }) {
+  const projects = bind.agent.useProjects();
+  const project = Array.isArray(projects) ? projects.find((p) => p?.id === projectId && p.environmentId === environmentId) : null;
+  return project ? t3Drawn(`${environmentId}\n${projectId}`, fallback, React.createElement(bind.icons.Project, { project, className })) : fallback;
+}
+
+/** 按 { environmentId, instanceId } 画那个 harness 的（ACP Registry 里的智能体各有各的图标），认不出时按 driver 画；没有标志的 provider 由 T3 画字母。 */
+function ProviderIcon({ environmentId, instanceId, driver, className, fallback = null }) {
+  // 一个列表里会有很多个：用不着的数据不订阅，免得跟着重画
+  const byEnv = useAtomValue(environmentId && instanceId ? bind.atoms.t3.environments.providersByEnvironmentAtom : null);
+  const p = byEnv?.get(environmentId)?.find((x) => x?.instanceId === instanceId);
+  const kind = p?.driver ?? driver;
+  const inRegistry = kind === "acpRegistry" && !!environmentId;
+  const settings = useAtomValue(React.useMemo(() => (inRegistry ? bind.atoms.server.settingsValueAtom(environmentId) : null), [inRegistry, environmentId]));
+  if (!kind) return fallback;
+  // T3 的规则：先看实例配置里的图标，本机自己加的（source: local）没有图标
+  const config = kind === "acpRegistry" ? settings?.providerInstances?.[instanceId]?.config : null;
+  const acp = kind === "acpRegistry" && config?.source !== "local" ? { acpRegistryAgentId: config?.agentId, acpRegistryIconUrl: config?.registryIconUrl?.trim() || p?.iconUrl } : {};
+  return t3Drawn(`${environmentId}\n${instanceId}\n${kind}`, fallback, React.createElement(bind.icons.Provider, { driverKind: kind, displayName: p?.displayName || driverName(kind), iconClassName: className, ...acp }));
+}

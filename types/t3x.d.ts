@@ -1,4 +1,4 @@
-// T3 Code Extensions 的类型定义（宿主 0.16.0，apiVersion 10）。
+// T3 Code Extensions 的类型定义（宿主 0.17.0，apiVersion 11）。
 // 用法：把这个文件放进自己的扩展仓库，web.js 第一行写 /// <reference path="./t3x.d.ts" />，后台脚本里写
 //   /** @param {import("./t3x").T3x} t3x */
 // 说明见 docs/writing-extensions.md 和 docs/ui.md。
@@ -128,9 +128,46 @@ export type Ui = Record<UiName, Component<any>> & {
   /** 悬停提示：render 是被提示的元素。 */
   Tooltip: Component<{ label: ReactNS.ReactNode; render: ReactNS.ReactElement; side?: "top" | "bottom" | "left" | "right"; children?: ReactNS.ReactNode }>;
   Icon: Component<{ name: string; size?: number; className?: string }>;
+  /** apiVersion 11：T3 给项目画的图标（设的图标、favicon、字母缩写）。找不到项目时画 fallback。 */
+  ProjectIcon: Component<{ environmentId: string; projectId: string; className?: string; fallback?: ReactNS.ReactNode }>;
+  /** apiVersion 11：T3 给 provider 画的标志。认不出实例时按 driver 画，driver 也没有时画 fallback。 */
+  ProviderIcon: Component<{ environmentId?: string; instanceId?: string | null; driver?: string | null; className?: string; fallback?: ReactNS.ReactNode }>;
   /** composer.banner 位置只显示它。 */
   ComposerBanner: Component<{ variant?: "error" | "warning" | "info" | "success" | "default"; icon?: ReactNS.ReactNode; title: ReactNS.ReactNode; description?: ReactNS.ReactNode; actions?: ReactNS.ReactNode; onDismiss?(): void; dismissLabel?: string; children?: ReactNS.ReactNode }>;
 };
+
+export interface LimitAccount {
+  /** 宿主编的号，只在这次打开 T3 期间不变，不要存下来。 */
+  id: string;
+  name: string;
+  plan: string | null;
+  usedPercent: number;
+  remainingPercent: number;
+  resetsAt: string | null;
+  /** 这个时间窗还剩百分之几的时间；不知道时间窗多长时是 null。 */
+  timeLeftPercent: number | null;
+  resetCredits: number;
+  /** 花费上限设成了 0：这个时间窗里没有额度可用，百分比是用完了。 */
+  zeroCap: boolean;
+}
+export interface LimitWindow {
+  id: string;
+  kind: "session" | "weekly" | "monthly" | "other";
+  label: string | null;
+  usedPercent: number;
+  remainingPercent: number;
+  pace: "ahead" | "on" | "under" | null;
+  refill: { at: string; percent: number } | null;
+  accounts: LimitAccount[];
+}
+/** 这里只写了 apiVersion 11 加的，其余的见 docs/writing-extensions.md。 */
+export interface Agent {
+  useEnvironments(): { environmentId: string; name: string; primary: boolean }[];
+  useProviders(): { environmentId: string; instanceId: string; driver: string | null; name: string; enabled: boolean; status: string | null; runtimeModes: string[]; models: { id: string; name: string; isDefault: boolean }[] }[];
+  useLimits(options?: { environmentIds?: string[] }): { showUsed: boolean; groups: { id: string; driver: string | null; name: string; color: string; windows: LimitWindow[] }[]; notices: string[] };
+  useLastReply(thread: ThreadRef | null): { text: string; at: string | null } | null;
+  [key: string]: any;
+}
 
 export interface Host {
   id: string;
@@ -182,7 +219,7 @@ export interface Host {
     on<T = any>(event: string, fn: (data: T) => void, options?: { onMissed?(): void }): Disposer;
   };
   /** 以下几组要在 permissions 里声明，接口见文档。 */
-  agent: Record<string, any>;
+  agent: Agent;
   outputs: { dir(): Promise<string>; read(path: string): Promise<{ bytes: Uint8Array; size: number; modified: number } | null> };
   tray: Record<string, any>;
   t3: Record<string, any>;

@@ -13,9 +13,9 @@ const IMAGE_DATA_URL_RE = /^data:(image\/(?:png|jpeg|webp|gif));base64,/;
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 
 /** 当前会话所在环境里配置的 harness（T3 的 provider 实例）和它们的模型。 */
-function agentProviders() {
-  const list = Array.isArray(lastChat?.providers) ? lastChat.providers : [];
-  return list
+const agentProviders = () => providerViews(lastChat?.providers);
+function providerViews(list) {
+  return (Array.isArray(list) ? list : [])
     .filter((p) => p && typeof p.instanceId === "string")
     .map((p) => ({
       instanceId: p.instanceId,
@@ -52,6 +52,12 @@ function isChildThread(s, live) {
   if (l && (l.relationshipToParent === "subagent" || l.sideChat === true || l.workflowStep === true)) return true;
   const from = s.delegatedFrom;
   return from != null && live.has(threadKey(from.environmentId, from.threadId));
+}
+
+function parentThread(s) {
+  if (typeof s.lineage?.parentThreadId === "string") return { environmentId: s.environmentId, threadId: s.lineage.parentThreadId };
+  const from = s.delegatedFrom;
+  return typeof from?.threadId === "string" ? { environmentId: from.environmentId, threadId: from.threadId } : null;
 }
 
 /**
@@ -97,6 +103,10 @@ function useAgentThreads(all = false) {
         settled: s.settledOverride === "settled",
         snoozedUntil: isoTime(s.snoozedUntil),
         child: isChildThread(s, live),
+        // apiVersion 11：侧聊、上级会话（从哪个会话开出来或委派出来的），和会话自己在等什么（needs 还算上它的子代理）
+        sideChat: s.lineage?.sideChat === true,
+        parent: parentThread(s),
+        ownNeeds: s.hasPendingApprovals === true ? "approval" : s.hasPendingUserInput === true ? "input" : null,
       }));
   }, [shells, env, all]);
 }
@@ -112,6 +122,43 @@ function useAgentProjects(all = false) {
         .map((p) => ({ environmentId: p.environmentId, projectId: p.id, title: p.title || p.id, scratch: p.isScratch === true })),
     [projects, env, all],
   );
+}
+
+// 以下三个 hook 是 apiVersion 11 的
+
+/** 所有环境里的 harness：providers() 的内容，每个多一个 environmentId。 */
+function useAgentProviders() {
+  const byEnv = useAtomValue(bind.atoms.t3.environments.providersByEnvironmentAtom);
+  return React.useMemo(() => [...(byEnv ?? [])].flatMap(([environmentId, list]) => providerViews(list).map((p) => ({ environmentId, ...p }))), [byEnv]);
+}
+
+/** T3 里登记的环境：本机的（primary）在前，其余按名字。 */
+function useAgentEnvironments() {
+  const all = useAtomValue(bind.atoms.t3.environments.presentationsAtom);
+  return React.useMemo(
+    () =>
+      [...(all ?? [])]
+        .map(([environmentId, p]) => {
+          const target = p?.entry?.target;
+          return { environmentId, name: (typeof target?.label === "string" && target.label.trim()) || environmentId, primary: target?._tag === "PrimaryConnectionTarget" };
+        })
+        .sort((a, b) => b.primary - a.primary || a.name.localeCompare(b.name)),
+    [all],
+  );
+}
+
+const REPLY_TEXT_MAX = 2000; // 和 replies()（tray-main.cjs）一样
+/** 会话最后一条说完的 agent 回复 { text, at }，还没读出来、没有回复是 null。订阅期间 T3 会拉这个会话的详情，远程环境的也读得到；thread 给 null 就不读。 */
+function useAgentLastReply(thread) {
+  const { environmentId, threadId } = thread ?? {};
+  const atom = React.useMemo(() => (typeof environmentId === "string" && typeof threadId === "string" ? bind.atoms.t3.threadState(environmentId, threadId) : null), [environmentId, threadId]);
+  const result = useAtomValue(atom);
+  return React.useMemo(() => {
+    const data = result?._tag === "Success" ? result.value?.data : null; // Option<会话详情>
+    const messages = data?._tag === "Some" ? data.value?.messages : null;
+    const m = Array.isArray(messages) ? messages.findLast((x) => x?.role === "assistant" && x.streaming !== true && typeof x.text === "string" && x.text.trim()) : null;
+    return m ? { text: m.text.slice(0, REPLY_TEXT_MAX), at: isoTime(m.updatedAt ?? m.createdAt) } : null;
+  }, [result]);
 }
 
 function agentImages(images) {
@@ -207,6 +254,11 @@ function agentApi(rec, life) {
     useProjects: (opts) => (need(), useAgentProjects(opts?.allEnvironments === true)),
     /** apiVersion 7：hook，T3 用量页的数据（usage.js）。 */
     useUsage: (range, opts) => (need(), useAgentUsage(range, opts)),
+    /** apiVersion 11：hook，T3 的「限制」页那份数据（limits.js）。 */
+    useLimits: (opts) => (need(), useAgentLimits(opts)),
+    useEnvironments: () => (need(), useAgentEnvironments()),
+    useProviders: () => (need(), useAgentProviders()),
+    useLastReply: (thread) => (need(), useAgentLastReply(thread)),
     /** hook：返回 send(req)。 */
     useSend() {
       need();

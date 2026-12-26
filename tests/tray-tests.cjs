@@ -30,7 +30,7 @@ function loadUsage({ env = "env-1" } = {}) {
   };
   const filterAtoms = new Map(); // 环境 -> 模型过滤 atom（和 T3 的 family 一样，同一个环境同一个）
   const usageModelFilterAtom = (env) => filterAtoms.get(env) ?? filterAtoms.set(env, { filterOf: env }).get(env);
-  const bind = { atoms: { registry, server: { usageSummary: (key) => (made.push(key), { key }), usageModelFilterAtom } } };
+  const bind = { usageProviders: { claude: { label: "Claude Code", color: "#d97757", driverKind: "claudeAgent" } }, atoms: { registry, server: { usageSummary: (key) => (made.push(key), { key }), usageModelFilterAtom } } };
   const React = { useMemo: (fn) => fn(), useCallback: (fn) => fn, useSyncExternalStore: (sub, get) => (sub(() => {}), get()), useReducer: () => [0, () => {}], useEffect: () => {}, useRef: (v) => ({ current: v }) };
   const state = { env };
   const api = new Function("bind", "React", "L", "subscribeChat", "currentEnvironment", `${src}\nreturn { usageInput, usageView, useAgentUsage };`)(bind, React, (zh) => zh, () => () => {}, () => state.env);
@@ -49,7 +49,7 @@ module.exports = (test) => {
     const ok = { _tag: "Success", waiting: false, value: { readAt: "r", timeZone: "Asia/Shanghai", sinceDay: "a", untilDay: "b", sources: [{ refreshing: false }, { fingerprint: { provider: "claude" }, status: "ok", distinctSessions: 3 }], buckets: [{ day: "2026-11-27", provider: "claude", model: "claude-opus-5-5", totals: { uncachedInputTokens: 10, cachedInputTokens: 20, cacheCreationTokens: 3, outputTokens: 4, reasoningTokens: 1 }, costUsd: 1.5, cacheSavingsUsd: 0.5, sessions: 2, unpricedRecords: 0, records: 9 }, { day: 1 }, null] } };
     const view = u.usageView(ok);
     assert.equal(u.usageView(ok), view, "同一个结果对象换出同一个视图（useSyncExternalStore 要求）");
-    assert.deepEqual(view, { status: "ready", refreshing: false, error: null, summary: { readAt: "r", timeZone: "Asia/Shanghai", sinceDay: "a", untilDay: "b", sinceTime: null, untilTime: null, sources: [{ provider: "claude", status: "ok", distinctSessions: 3 }], buckets: [{ day: "2026-11-27", hourStart: null, provider: "claude", model: "claude-opus-5-5", uncachedInput: 10, cacheRead: 20, cacheWrite: 3, output: 4, reasoning: 1, costUsd: 1.5, cacheSavingsUsd: 0.5, sessions: 2, unpriced: false }] } });
+    assert.deepEqual(view, { status: "ready", refreshing: false, error: null, summary: { readAt: "r", timeZone: "Asia/Shanghai", sinceDay: "a", untilDay: "b", sinceTime: null, untilTime: null, sources: [{ provider: "claude", status: "ok", distinctSessions: 3 }], buckets: [{ day: "2026-11-27", hourStart: null, provider: "claude", model: "claude-opus-5-5", uncachedInput: 10, cacheRead: 20, cacheWrite: 3, output: 4, reasoning: 1, costUsd: 1.5, cacheSavingsUsd: 0.5, sessions: 2, unpriced: false }], providers: { claude: { name: "Claude Code", color: "#d97757", driver: "claudeAgent" } } } });
     assert.equal(u.usageView({ ...ok, value: { ...ok.value, sources: [{ refreshing: true }] } }).refreshing, true, "有来源还在扫就算在刷新");
     assert.deepEqual([u.usageView({ _tag: "Failure", waiting: false }).status, u.usageView({ _tag: "Initial", waiting: true }).status, u.usageView(null).status], ["error", "loading", "unavailable"]);
 

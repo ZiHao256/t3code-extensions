@@ -13,8 +13,10 @@ const L = (zh, en) => (isZh() ? zh : en);
 // 9：host.tray 也支持 Windows（任务栏通知区域），图标由宿主按平台画：icon 可以给 { onDark, onLight }，加了 status（状态点和状态文字）和 host.tray.features。
 // 10：界面位置从 2 处加到 12 处（SLOTS），加了 host.pages / panels / commands / menus / codeBlocks（slots.js）、host.ui（T3 原生组件）、
 //     host.toast、host.composer、host.openThread，后台可以用 t3x.emit 推事件给 host.server.on。
+// 11：扩展不用再碰 T3 内部：host.agent.useLimits / useEnvironments / useProviders / useLastReply，useThreads 加 sideChat / parent / ownNeeds，
+//     useUsage 的 summary 加 providers（名字、颜色），host.ui.ProjectIcon / ProviderIcon。
 // 旧 apiVersion 的扩展照常能用；用到新接口的扩展声明新值，旧宿主会拒绝安装，而不是装上后出错。
-const API_VERSION = 10;
+const API_VERSION = 11;
 const SERVER_API_VERSION = 4;
 const AGENT_API_VERSION = 5;
 const TRAY_API_VERSION = 7;

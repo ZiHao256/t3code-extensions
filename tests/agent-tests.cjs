@@ -189,6 +189,19 @@ module.exports = (test) => {
     assert.deepEqual([t1.pinOrderKey, t1.activeOrderKey, t1.createdAt, t1.settled, t1.snoozedUntil], ["a1", null, "2026-11-19T00:00:00.000Z", false, null]);
     assert.deepEqual([t3.pinOrderKey, t3.activeOrderKey, t3.unsettledAt, t3.settled, t3.snoozedUntil], [null, null, "2026-11-24T00:00:00.000Z", true, "2026-11-26T08:00:00.000Z"], "排序键不是字符串就当没有");
     assert.deepEqual(agent.useThreads().map((t) => t.child), [false, true, false, true, true, false], "侧聊、子代理、从还在的会话（可以在别的环境）委派出来的算子会话；委派方不在了的不算");
+    // apiVersion 11
+    assert.deepEqual(
+      agent.useThreads().map((t) => [t.sideChat, t.parent?.environmentId ?? null, t.parent?.threadId ?? null, t.needs, t.ownNeeds]),
+      [
+        [false, null, null, null, null],
+        [true, "env-1", "t-1", null, null],
+        [false, null, null, null, null],
+        [false, "env-1", "t-1", "approval", "approval"],
+        [false, "env-2", "t-9", "input", "input"],
+        [false, "env-1", "gone", "input", null],
+      ],
+      "ownNeeds 不算子代理的",
+    );
     assert(loaded.subscribed.every((sub) => sub === loaded.subscribeChat), "订阅聊天视图换环境：环境是它在 effect 里报上来的");
     assert.deepEqual(agent.useProjects().map((p) => [p.projectId, p.scratch]), [["p-1", true]]);
     assert.deepEqual(agent.useThreads({ allEnvironments: true }).map((t) => `${t.environmentId}/${t.threadId}`).slice(-2), ["env-1/t-6", "env-2/t-9"], "allEnvironments：所有环境的会话");

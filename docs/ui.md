@@ -76,7 +76,7 @@ host.codeBlocks.register(["dot", "graphviz"], ({ code, streaming, native }) => (
 
 ## 组件、提示、输入框、跳转
 
-- `host.ui`：T3 自己的组件，设置面板、整页、对话框里都能用。有按钮、输入框、选择器、开关、菜单、弹出层、对话框、提示、空状态、侧栏行、设置用的 `Section` / `Row` 等，全部名字见类型定义；`host.ui.Icon` 画线条图标（名字见 `host/icons.js`）。用法和 T3 源码里的同名组件一样（底层是 Base UI）。
+- `host.ui`：T3 自己的组件，设置面板、整页、对话框里都能用。有按钮、输入框、选择器、开关、菜单、弹出层、对话框、提示、空状态、侧栏行、设置用的 `Section` / `Row` 等，全部名字见类型定义；`host.ui.Icon` 画线条图标（名字见 `host/icons.js`）。宿主 0.17.0 起（apiVersion 11）还有两个按 id 画 T3 图标的：`ProjectIcon({ environmentId, projectId, className, fallback })` 画项目的图标，`ProviderIcon({ environmentId, instanceId, driver, className, fallback })` 画 provider 的标志（认不出实例时按 `driver` 画）；找不到时画 `fallback`，大小用 `className` 定，放在固定深色的界面里时给外层加上 class `dark`。用法和 T3 源码里的同名组件一样（底层是 Base UI）。
 - `host.toast({ type, title, description })`：T3 的提示条，`type` 是 `success` / `error` / `warning` / `info`。
 - `host.composer.getText()` / `insert(text)` / `setText(text)` / `focus()`：当前会话的输入框。最后一个参数可以给 `{ thread }`，指定 side chat 这类同时开着的会话；那个会话没开着时 `getText` 返回 `null`，其余返回 `false`。agent 正在提问时，输入框里是给它的回答，`setText` 返回 `false`，不改草稿。
 - `host.openThread({ environmentId, threadId })`：打开一个会话。

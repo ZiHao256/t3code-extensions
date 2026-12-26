@@ -50,6 +50,13 @@ function usageSummaryView(v, input) {
   const sources = (Array.isArray(v?.sources) ? v.sources : [])
     .filter((x) => x && typeof x.fingerprint?.provider === "string")
     .map((x) => ({ provider: x.fingerprint.provider, status: typeof x.status === "string" ? x.status : null, distinctSessions: num(x.distinctSessions) }));
+  // apiVersion 11：T3 用量页给每个 provider 起的名字和颜色（CSS 颜色，跟着深浅色变），driver 可以交给 host.ui.ProviderIcon
+  const providers = Object.fromEntries(
+    [...new Set([...buckets, ...sources].map((x) => x.provider))].map((p) => {
+      const known = Object.hasOwn(bind.usageProviders, p) ? bind.usageProviders[p] : null;
+      return [p, { name: known?.label ?? p, color: known?.color ?? "var(--muted-foreground)", driver: known ? String(known.driverKind) : null }];
+    }),
+  );
   return {
     readAt: v?.readAt ?? null,
     timeZone: v?.timeZone ?? null,
@@ -59,6 +66,7 @@ function usageSummaryView(v, input) {
     untilTime: input?.untilTime ?? null,
     buckets,
     sources,
+    providers,
   };
 }
 
@@ -216,15 +224,20 @@ function mergeUsage(list) {
   return { status: "ready", refreshing, summary: usageSummaryView(merged, ready[0].input), error: null };
 }
 
-/** hook：用量。range 是 "24h" / "7d" / "30d" / "90d"；environmentIds 不给时是当前会话所在的环境。 */
-function useAgentUsage(range, { environmentIds } = {}) {
-  if (!Object.hasOwn(USAGE_DAYS, range)) throw new Error(L(`range 要是 ${Object.keys(USAGE_DAYS).join(" / ")}`, `range must be ${Object.keys(USAGE_DAYS).join(" / ")}`));
+/** hook：要看哪些环境（去重）；environmentIds 不给时是当前会话所在的环境。内容没变时返回同一个数组。 */
+function useEnvironmentIds(environmentIds) {
   if (environmentIds !== undefined && !(Array.isArray(environmentIds) && environmentIds.every((x) => typeof x === "string" && x))) {
     throw new Error(L("environmentIds 要是环境 id 的数组", "environmentIds must be an array of environment ids"));
   }
   const current = React.useSyncExternalStore(subscribeChat, currentEnvironment);
-  const envKey = JSON.stringify(environmentIds ?? (current ? [current] : [])); // 编码成 JSON：环境 id 里可以有换行
-  const envs = React.useMemo(() => [...new Set(JSON.parse(envKey))], [envKey]);
+  const key = JSON.stringify(environmentIds ?? (current ? [current] : [])); // 编码成 JSON：环境 id 里可以有换行
+  return React.useMemo(() => [...new Set(JSON.parse(key))], [key]);
+}
+
+/** hook：用量。range 是 "24h" / "7d" / "30d" / "90d"；environmentIds 不给时是当前会话所在的环境。 */
+function useAgentUsage(range, { environmentIds } = {}) {
+  if (!Object.hasOwn(USAGE_DAYS, range)) throw new Error(L(`range 要是 ${Object.keys(USAGE_DAYS).join(" / ")}`, `range must be ${Object.keys(USAGE_DAYS).join(" / ")}`));
+  const envs = useEnvironmentIds(environmentIds);
   const filters = useAtomValues(React.useMemo(() => envs.map((env) => bind.atoms.server.usageModelFilterAtom(env)), [envs]));
   const slot = Math.floor(Date.now() / USAGE_SLOT_MS);
   // 到下一个 5 分钟自己重绘一次：时间窗（含跨午夜）不靠调用方碰巧重绘才往前挪

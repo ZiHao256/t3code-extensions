@@ -14,6 +14,14 @@ This repository contains only the host (patches, the `host` API, the settings pa
 
 To change the host API, add the API here first (along with `types/t3x.d.ts` and `docs/ui.en.md`), bump `API_VERSION` in `host/pure.js` and release, then have the extensions that use the new API set `apiVersion` to the new value.
 
+## Following a new T3 version
+
+Change only the host: whatever T3 changed, the host maps back to what the docs say, so extensions don't have to change.
+
+1. Update the patch anchors and checksums (`lib/`) and `t3Version` in `package.json`, then run `npm test`. The tests check the new T3 for the functions and fields the APIs rely on and whether they still mean the same thing; fix whatever they report in the host.
+2. Install the extensions from Browse **exactly as released** into the patched app and actually use each one (every page of the menu bar popover, the desktop pets, the edge glow, the effort slider, the usage bar, …). If something is broken, fix the host first; change an extension only when it relies on [things that aren't guaranteed](writing-extensions.en.md#will-a-t3-update-break-my-extension).
+3. Don't raise `API_VERSION` in the release that follows a T3 version: ship new APIs in a separate release.
+
 ## Releasing
 
 Bump `version` in `package.json` and commit, then:

@@ -26,8 +26,8 @@ test("plugin.json 校验", () => {
   const ok = { id: "demo", apiVersion: 1, name: "Demo", version: "1.0.0", entries: { web: "web.js" } };
   assert.deepEqual(pure.t3xCheckManifest(ok, { "web.js": "" }).web, ["web.js"]);
   assert.throws(() => pure.t3xCheckManifest({ ...ok, id: "Bad Id" }), /id/);
-  for (const apiVersion of [0, 11, 2.5, "2"]) assert.throws(() => pure.t3xCheckManifest({ ...ok, apiVersion }), /apiVersion/, String(apiVersion));
-  for (const apiVersion of [2, 3, 4, 5, 6, 7, 8, 9, 10]) pure.t3xCheckManifest({ ...ok, apiVersion }, { "web.js": "" }); // 2 加了 Input / Select、openSettings、contextMenu；3 加了 dom、confirm；4 加了后台扩展；5 加了 agent、outputs；6 加了 server.call、t3x.handle / lang；7 加了 tray、agent.replies；8 加了 t3、system；9 加了 tray 的 status、按平台画图标；10 加了界面位置、整页等（ui-tests.cjs）
+  for (const apiVersion of [0, 12, 2.5, "2"]) assert.throws(() => pure.t3xCheckManifest({ ...ok, apiVersion }), /apiVersion/, String(apiVersion));
+  for (const apiVersion of [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) pure.t3xCheckManifest({ ...ok, apiVersion }, { "web.js": "" }); // 2 加了 Input / Select、openSettings、contextMenu；3 加了 dom、confirm；4 加了后台扩展；5 加了 agent、outputs；6 加了 server.call、t3x.handle / lang；7 加了 tray、agent.replies；8 加了 t3、system；9 加了 tray 的 status、按平台画图标；10 加了界面位置、整页等（ui-tests.cjs）
   // agent 权限只有 apiVersion 5 起的宿主认识：旧版本声明了也拒绝，免得旧宿主装上后没有 host.agent
   assert.throws(() => pure.t3xCheckManifest({ ...ok, apiVersion: 4, permissions: ["ui", "agent"] }, { "web.js": "" }), /apiVersion 5/);
   pure.t3xCheckManifest({ ...ok, apiVersion: 5, permissions: ["ui", "agent"] }, { "web.js": "" });
@@ -304,6 +304,8 @@ if (officialVersion === T3_VERSION) {
       assert.equal(field("awaiting"), /awaitingUser:(.*?),awaitingRequestId:/.exec(chatSrc)?.[1], "awaiting 要照抄原生时间线的 awaitingUser");
       assert.equal(field("compacting"), /isCompacting:([\w$]+),awaitingUser:/.exec(chatSrc)?.[1], "compacting 要是原生时间线的 isCompacting");
       assert.equal(field("context"), /sources:[^,]+,contextWindow:([\w$]+)\}/.exec(chatSrc)?.[1], "context 要是输入框 Context 一栏用的 contextWindow");
+      const contextView = /\{usage:([\w$]+)\}=e,[\s\S]{0,4000}/.exec(chatSrc);
+      for (const f of ["usedTokens", "maxTokens", "usedPercentage", "autoCompactThreshold"]) assert(contextView?.[0].includes(`${contextView[1]}.${f}`), `Context 一栏不再用 ${f}：宿主要换回文档写的名字`);
       // 其余字段沿 T3 自己的用法认：会话引用是交给文件元数据容器的 threadRef，会话 key 由它算；provider 选择照 T3 锁定 provider 的那段
       const embeddedProp = /embedded:([\w$]+)\}=e,/.exec(chatSrc)?.[1];
       const embedded = embeddedProp && new RegExp(`,([\\w$]+)=${escRe(embeddedProp)}!==void 0,`).exec(chatSrc)?.[1];
@@ -389,7 +391,7 @@ if (officialVersion === T3_VERSION) {
       assert(patchedServer.includes(AGY_MARKER) && patchedServer.includes("probeUsage:t3xUsageProbe,") && patchedServer.includes(`return yield*${D.usage}.probe;`), "额度补丁没有打上");
       assert(patchedServer.includes("fN=R(`makeAntigravityUsageProbe`)") && patchedServer.includes(`clearUsage:${D.usage}.clear,`), "T3 自己的读取不该被去掉");
       // 宿主运行时绑定的 React / jsx / 档位选项函数，要是这个模块顶层真有的名字（未声明的名字到启动时才报 ReferenceError）
-      const bind = /\}\)\(\{React:([\w$]+),jsx:([\w$]+),choices:([\w$]+),agent:\{commands:([\w$]+),useCommand:([\w$]+),useThreads:([\w$]+),useProjects:([\w$]+)\},portal:([\w$]+)\.createPortal,ui:\{[^}]*\},banner:\{Attachment:_6\.Attachment,Item:PO\},panels:r1,panelThread:\$1,threadShell:og,atoms:\{registry:([\w$]+),server:([\w$]+),t3:\{([^}]*)\}\},version:"[\d.]+"\}/.exec(runtime());
+      const bind = /\}\)\(\{React:([\w$]+),jsx:([\w$]+),choices:([\w$]+),agent:\{commands:([\w$]+),useCommand:([\w$]+),useThreads:([\w$]+),useProjects:([\w$]+)\},portal:([\w$]+)\.createPortal,ui:\{[^}]*\},banner:\{Attachment:_6\.Attachment,Item:PO\},panels:r1,panelThread:\$1,threadShell:og,icons:\{[^}]*\},limits:\{[^}]*\},usageProviders:t3xUsageProviders,atoms:\{registry:([\w$]+),server:([\w$]+),t3:\{([^}]*)\}\},version:"[\d.]+"\}/.exec(runtime());
       assert(bind, "找不到宿主运行时的 bind");
       const t3Atoms = Object.fromEntries(bind[11].split(",").map((kv) => kv.split(":")));
       for (const name of [...bind.slice(1, 11), ...Object.values(t3Atoms)]) {
@@ -818,6 +820,7 @@ require("./win-tests.cjs")(test);
 require("./linux-tests.cjs")(test);
 require("./github-tests.cjs")(test);
 require("./ui-tests.cjs")(test, officialVersion === T3_VERSION ? (file) => readAsar(asarFile).read(file).toString("utf8") : null);
+require("./limits-tests.cjs")(test, officialVersion === T3_VERSION ? (file) => readAsar(asarFile).read(file).toString("utf8") : null, loadWithStubs);
 require("./remote-update-tests.cjs")(test, officialVersion === T3_VERSION ? readAsar(asarFile).read("apps/desktop/dist-electron/main.cjs").toString("utf8") : null);
 
 // 某个测试的 Promise 永远不结束时事件循环会排空，进程照样以 0 退出：没跑完就算失败
